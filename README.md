@@ -2,7 +2,7 @@
 
 Herramienta en **C++20** multiplataforma (Windows / Visual Studio 2022, macOS y Linux) que decodifica el audio PCM de videos musicales mediante las librerías nativas de **FFmpeg** (`libavformat`, `libavcodec`, `libswresample`, `libavutil`), detecta el **inicio exacto del audio real** con precisión de milisegundos y calcula el **offset exacto de sincronización** para colocar cada toma secundaria en tu editor de video (Premiere Pro, DaVinci Resolve, Final Cut Pro, CapCut, etc.).
 
----
+
 
 ## Estructura del repositorio
 
@@ -59,7 +59,7 @@ VideoAudioAligner/
      - *Ejemplo:* `primary` inicia en `15.100 s` y `secondary` en `12.450 s` → `offset = +2.650 s` (`+2650.000 ms`).
      - **En tu editor:** coloca el inicio del clip secundario en **`00:02.650`** de la línea de tiempo (sin recorte).
 
----
+
 
 ## Compilación y ejecución en Visual Studio 2022 (Windows)
 
@@ -87,7 +87,7 @@ Esto descarga automáticamente el paquete oficial de desarrollo compartido de FF
    - CMake copia automáticamente las DLLs de FFmpeg (`avformat-*.dll`, `avcodec-*.dll`, `swresample-*.dll`, `avutil-*.dll`) junto al `.exe`.
    - El directorio de trabajo del depurador ya está configurado en la raíz del repositorio (`VS_DEBUGGER_WORKING_DIRECTORY`).
 
-### Paso 2B: Generar solución clásica `.sln` para Visual Studio 2022
+Paso 2B: Generar solución clásica `.sln` para Visual Studio 2022
 
 Desde una terminal PowerShell o *Developer PowerShell for VS 2022*:
 
@@ -98,15 +98,8 @@ cmake --build --preset windows-vs2022-sln
 
 Luego puedes abrir `build\windows-vs2022-sln\VideoAudioAligner.sln` en Visual Studio 2022 (o ejecutar el binario directamente en `build\windows-vs2022-sln\Release\VideoAudioAligner.exe`).
 
-Para ejecutar las pruebas unitarias:
 
-```powershell
-ctest --test-dir build\windows-vs2022-sln -C Release --output-on-failure
-```
-
----
-
-## Compilación en macOS y Linux
+Compilación en macOS y Linux
 
 ### macOS (Apple Silicon / Intel)
 
@@ -172,8 +165,3 @@ Piso de ruido   : RMS -58.5 dBFS (pico inicial -54.8 dBFS) | Post-inicio RMS: -8
   - *Canción que arranca con un fade-in suave o nota acústica tenue:* baja a `-45` o `-50 dBFS`.
   - *Chasquidos o clics al presionar grabar antes de la música:* mantén `--confirm-ms` entre `40` y `80` ms.
 
-Ejemplo con parámetros personalizados:
-
-```powershell
-.\build\windows-vs2022-sln\Release\VideoAudioAligner.exe --threshold-db -30 --confirm-ms 50
-```
