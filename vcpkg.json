@@ -1,0 +1,9 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "video-audio-aligner",
+  "version": "1.0.0",
+  "description": "Exact audio start detector and timeline sync calculator for musical videos",
+  "dependencies": [
+    "ffmpeg"
+  ]
+}

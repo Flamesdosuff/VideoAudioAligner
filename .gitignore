@@ -1,0 +1,43 @@
+# Build artifacts
+build/
+out/
+cmake-build-*/
+.vs/
+*.sln
+*.vcxproj*
+*.user
+*.suo
+*.ncb
+*.sdf
+*.opensdf
+*.ipch
+*.pdb
+*.ilk
+*.obj
+*.exe
+*.dll
+*.lib
+*.exp
+*.a
+*.so
+*.dylib
+*.o
+*.d
+
+# Downloaded third-party SDKs (e.g. FFmpeg Windows prebuilt SDK)
+third_party/
+vcpkg_installed/
+
+# Generated reports & media files inside input/output directories
+FilesOutput/*.json
+FilesOutput/*.csv
+inputsvideos/primary/*
+!inputsvideos/primary/.gitkeep
+inputsvideos/secondary/*
+!inputsvideos/secondary/.gitkeep
+
+# OS / IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
