@@ -16,7 +16,7 @@ option(VAA_BUILD_TESTS "Build unit tests for onset detection and sync calculatio
 
 find_package(FFmpeg REQUIRED)
 
-# Core DSP & sync logic library (no FFmpeg dependency — makes unit testing clean and fast)
+# Core DSP, sync & OpenShot project library (no FFmpeg dependency — makes unit testing clean and fast)
 add_library(vaa_core STATIC
     src/types.hpp
     src/time_format.hpp
@@ -26,6 +26,10 @@ add_library(vaa_core STATIC
     src/sync_calculator.cpp
     src/report_writer.hpp
     src/report_writer.cpp
+    src/json_value.hpp
+    src/json_value.cpp
+    src/openshot_project.hpp
+    src/openshot_project.cpp
 )
 target_include_directories(vaa_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 

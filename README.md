@@ -16,13 +16,15 @@ VideoAudioAligner/
 ├── scripts/
 │   └── setup_ffmpeg_windows.ps1     # Script de 1 paso para descargar el SDK de FFmpeg x64 en Windows
 ├── src/
-│   ├── main.cpp                     # CLI, validación de carpetas, resumen en consola y exportación
+│   ├── main.cpp                     # CLI, validación de carpetas, menú OpenShot y exportación
 │   ├── types.hpp                    # Estructuras de configuración, análisis y reporte
 │   ├── time_format.hpp              # Conversión dBFS <-> lineal y formato MM:SS.mmm
 │   ├── audio_onset_detector.hpp/cpp # Detector streaming (filtro DC + RMS + confirmación + backtrack exacto)
 │   ├── ffmpeg_audio_analyzer.hpp/cpp# Decodificador RAII con libavformat/libavcodec/libswresample
 │   ├── sync_calculator.hpp/cpp      # Cálculo de offset de timeline, recorte inicial y frames
-│   └── report_writer.hpp/cpp        # Exportador a sync_report.json y sync_report.csv
+│   ├── report_writer.hpp/cpp        # Exportador a sync_report.json y sync_report.csv
+│   ├── json_value.hpp/cpp           # Parser/escritor JSON ordenado sin pérdida para archivos .osp
+│   └── openshot_project.hpp/cpp     # Escaneo, validación y sincronización segura de proyectos OpenShot (.osp)
 ├── tests/
 │   └── unit_tests.cpp               # Pruebas unitarias (CTest) del detector y cálculo de offsets
 ├── inputsvideos/
@@ -150,6 +152,27 @@ cmake --build --preset linux-release
 | `--no-backtrack` | *(activo)* | Usa el instante de la ventana RMS sin retroceder al sample exacto. |
 | `--full-scan` | *(desactivado)* | Escanea el archivo completo en lugar de detenerse tras confirmar el inicio. |
 | `--verbose` | *(desactivado)* | Muestra advertencias internas de FFmpeg. |
+| `--openshot-dir <ruta>` | `C:\Users\YEYIAN\OpenshotP` | Carpeta donde busca proyectos OpenShot (`.osp`). |
+| `--osp-file <ruta>` | *(interactivo)* | Sincroniza directamente un `.osp` específico sin mostrar el menú interactivo. |
+| `--no-openshot` | *(activo)* | Omite la integración con OpenShot y solo genera consola + JSON/CSV. |
+| `--snap-to-fps` | *(desactivado)* | Ajusta `position`/`start` al grid exacto de FPS del `.osp` en lugar de milésimas (`0.001 s`). |
+| `--only-existing-clips` | *(desactivado)* | Solo mueve clips que ya estén en el timeline (no agrega archivos que solo estén en `files`). |
+| `--no-backup` | *(crea `.bak`)* | Omite la creación del respaldo `<proyecto>.osp.bak` antes de sobrescribir. |
+
+---
+
+## Integración automática con OpenShot (`.osp`)
+
+Después de calcular los offsets y exportar `sync_report.json` y `sync_report.csv`, el programa busca automáticamente todos los proyectos `.osp` dentro de `C:\Users\YEYIAN\OpenshotP` (configurable con `--openshot-dir`):
+
+1. **Selección interactiva:** muestra la lista numerada de archivos `.osp` encontrados para que elijas cuál validar y modificar (o `0` para salir sin cambios).
+2. **Validación estricta:** verifica que el `.osp` sea JSON válido de OpenShot (`files`, `clips`, `fps`) y que contenga videos cuyas rutas apunten a `inputsvideos/` con sus metadatos válidos (`path`, `pixel_format`, `pixel_ratio`). Si no coincide ningún video de `inputsvideos/`, marca el proyecto como **INVÁLIDO** y no lo modifica.
+3. **Protección de otros assets (PNG, JPG, WEBP, videos externos):** cualquier archivo o clip del proyecto cuya ruta **no** provenga de `inputsvideos/` se conserva **100% intacto** (no se mueve, recorta ni elimina).
+4. **Sincronización con precisión de milésima de segundo (`0.001 s`):**
+   - **Clips ya colocados en el timeline (`clips`):** actualiza únicamente su `position` (y `start` si el offset es negativo para recortar el silencio inicial), conservando sus pistas, efectos, escala, rotación y keyframes.
+   - **Videos importados en `files` pero aún no arrastrados al timeline:** los agrega automáticamente en pistas libres (creando pistas nuevas si hacen falta) ya ubicados en su posición exacta sincronizada.
+   - Si deseas ajustar al grid exacto de cuadros por segundo del proyecto OpenShot, pasa `--snap-to-fps`.
+5. **Respaldo automático:** antes de escribir cambios, guarda una copia de seguridad `<nombre>.osp.bak` junto al archivo original.
 
 ### Guía rápida para ajustar el `Threshold`
 

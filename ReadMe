@@ -1,4 +1,0 @@
-This is a simple aligner of videos, it takes videos as input
-and then checks the first pike of audio then writes down
-in what second it sounded, so when having some videos with a clear
-start (Audio) y should be able to align them in a video editor

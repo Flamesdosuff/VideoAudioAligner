@@ -1,12 +1,19 @@
 #include "audio_onset_detector.hpp"
+#include "json_value.hpp"
+#include "openshot_project.hpp"
 #include "sync_calculator.hpp"
 #include "time_format.hpp"
 #include "types.hpp"
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <random>
+#include <sstream>
 #include <vector>
+
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -31,7 +38,6 @@ bool expect_true(const char* name, bool cond) {
     return true;
 }
 
-// Generates mono PCM: silence + optional noise floor + optional clicks + sine tone starting at onset_sec
 std::vector<float> make_test_signal(int sr,
                                     double total_sec,
                                     double onset_sec,
@@ -61,6 +67,20 @@ std::vector<float> make_test_signal(int sr,
         buf[i] = static_cast<float>(sample);
     }
     return buf;
+}
+
+bool write_text_file(const fs::path& p, const std::string& content) {
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) return false;
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    return out.good();
+}
+
+std::string read_text_file(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
 }
 
 } // namespace
@@ -95,7 +115,7 @@ int main() {
             0.35,
             vaa::db_to_linear(-55.0),
             {{0.800, 0.008}, {1.900, 0.015}},
-            0.15 // strong DC offset must be rejected by DC filter
+            0.15
         );
         det.push_samples(sig.data(), sig.size(), 0.0);
         det.finalize();
@@ -115,7 +135,7 @@ int main() {
         all_ok &= expect_true("silence_not_detected", !det.is_confirmed());
     }
 
-    // 4. Sync math: Primary = 12.450 s, Secondary = 15.100 s -> offset = -2.650 s, trim head = 2.650 s
+    // 4. Sync math: Primary = 12.450 s, Secondary = 15.100 s -> offset = -2.650 s
     {
         vaa::AudioStartResult primary;
         primary.ok = true;
@@ -138,7 +158,7 @@ int main() {
                               vaa::format_timecode_ms(sync.timeline_offset_ms, true) == "-00:02.650");
     }
 
-    // 5. Sync math: Primary = 15.100 s, Secondary = 12.450 s -> offset = +2.650 s, place at 00:02.650
+    // 5. Sync math: Primary = 15.100 s, Secondary = 12.450 s -> offset = +2.650 s
     {
         vaa::AudioStartResult primary;
         primary.ok = true;
@@ -158,6 +178,145 @@ int main() {
         all_ok &= expect_near("sync_pos_place_at_ms", sync.place_at_timeline_ms, 2650.0, 1e-6);
         all_ok &= expect_true("sync_pos_timecode",
                               vaa::format_timecode_ms(sync.timeline_offset_ms, true) == "+00:02.650");
+    }
+
+    // 6. JsonValue lossless order & raw number round-trip
+    {
+        const std::string sample = R"({"z": 56.40306091308594, "a": [true, false, null, "hola \"mundo\""]})";
+        vaa::JsonValue root;
+        std::string err;
+        all_ok &= expect_true("json_parse_ok", vaa::JsonValue::parse(sample, root, err));
+        all_ok &= expect_true("json_preserves_order",
+                              root.as_object().size() == 2 && root.as_object()[0].first == "z");
+        all_ok &= expect_true("json_preserves_raw_number",
+                              root.find("z")->raw_number() == "56.40306091308594");
+    }
+
+    // 7. OpenShotProject validation, protected PNG/external clip preservation, and sync
+    {
+        const fs::path tmp_dir = fs::temp_directory_path() / "vaa_osp_unit_test";
+        std::error_code ec;
+        fs::remove_all(tmp_dir, ec);
+        fs::create_directories(tmp_dir, ec);
+
+        vaa::SyncReport report;
+        report.primary.ok = true;
+        report.primary.onset_detected = true;
+        report.primary.filename = "main.mp4";
+        report.primary.file_path = tmp_dir / "inputsvideos" / "primary" / "main.mp4";
+        report.primary.onset_ms = 2000.0;
+        report.primary.onset_seconds = 2.0;
+
+        vaa::AudioStartResult sec1;
+        sec1.ok = true;
+        sec1.onset_detected = true;
+        sec1.filename = "cam1.mp4";
+        sec1.file_path = tmp_dir / "inputsvideos" / "secondary" / "cam1.mp4";
+        sec1.onset_ms = 435.6; // offset = +1564.4 ms -> 1.564 s
+        sec1.onset_seconds = 0.4356;
+
+        vaa::AudioStartResult sec2;
+        sec2.ok = true;
+        sec2.onset_detected = true;
+        sec2.filename = "cam2.mp4";
+        sec2.file_path = tmp_dir / "inputsvideos" / "secondary" / "cam2.mp4";
+        sec2.onset_ms = 4650.2; // offset = -2650.2 ms -> pos=0, start=2.65 s
+        sec2.onset_seconds = 4.6502;
+
+        report.secondaries.push_back(vaa::compute_sync_entry(report.primary, sec1));
+        report.secondaries.push_back(vaa::compute_sync_entry(report.primary, sec2));
+
+        // 7a. Invalid .osp (no inputsvideos paths) -> must fail validation
+        const fs::path invalid_osp = tmp_dir / "invalid.osp";
+        write_text_file(invalid_osp, R"({
+            "fps": { "num": 60, "den": 1 },
+            "files": [
+                { "id": "F1", "media_type": "image", "path": "Downloads/logo.png", "pixel_format": 0, "pixel_ratio": { "num": 1, "den": 1 } }
+            ],
+            "clips": [],
+            "layers": []
+        })");
+        {
+            vaa::OpenShotProject proj;
+            vaa::OpenShotValidationResult val;
+            all_ok &= expect_true("osp_rejects_non_inputsvideos",
+                                  !proj.load_and_validate(invalid_osp, report, val) && !val.is_valid);
+        }
+
+        // 7b. Valid .osp with:
+        //   - existing clip for cam1 (to be MOVED to 1.564 s)
+        //   - existing protected PNG clip (MUST STAY AT pos=5.25, untouched!)
+        //   - unplaced files for main.mp4 and cam2.mp4 (to be ADDED on free layers, cam2 with start=2.65 s)
+        const fs::path valid_osp = tmp_dir / "valid.osp";
+        write_text_file(valid_osp, R"({
+            "fps": { "num": 60, "den": 1 },
+            "duration": 300,
+            "files": [
+                { "id": "F_PRI", "media_type": "video", "duration": 40.0, "path": "inputsvideos/primary/main.mp4", "pixel_format": 0, "pixel_ratio": { "num": 1, "den": 1 } },
+                { "id": "F_S1",  "media_type": "video", "duration": 38.0, "path": "inputsvideos/secondary/cam1.mp4", "pixel_format": 0, "pixel_ratio": { "num": 1, "den": 1 } },
+                { "id": "F_S2",  "media_type": "video", "duration": 42.0, "path": "inputsvideos/secondary/cam2.mp4", "pixel_format": 0, "pixel_ratio": { "num": 1, "den": 1 } },
+                { "id": "F_PNG", "media_type": "image", "duration": 10.0, "path": "Downloads/overlay.png", "pixel_format": 0, "pixel_ratio": { "num": 1, "den": 1 } }
+            ],
+            "layers": [
+                { "id": "L1", "label": "", "number": 1000000, "y": 0, "lock": false },
+                { "id": "L2", "label": "", "number": 2000000, "y": 0, "lock": false }
+            ],
+            "clips": [
+                {
+                    "id": "C_S1", "file_id": "F_S1", "layer": 2000000, "position": 0, "start": 0, "end": 38.0, "duration": 38.0,
+                    "reader": { "path": "inputsvideos/secondary/cam1.mp4", "pixel_format": 0, "pixel_ratio": { "num": 1, "den": 1 } }
+                },
+                {
+                    "id": "C_PNG", "file_id": "F_PNG", "layer": 1000000, "position": 5.25, "start": 0, "end": 10.0, "duration": 10.0,
+                    "reader": { "media_type": "image", "path": "Downloads/overlay.png", "pixel_format": 0, "pixel_ratio": { "num": 1, "den": 1 } }
+                }
+            ]
+        })");
+
+        {
+            vaa::OpenShotProject proj;
+            vaa::OpenShotValidationResult val;
+            all_ok &= expect_true("osp_validates_mixed_project",
+                                  proj.load_and_validate(valid_osp, report, val) && val.is_valid);
+            all_ok &= expect_true("osp_detects_protected_png", !val.protected_assets.empty());
+
+            vaa::OpenShotSyncOptions sync_opts;
+            sync_opts.snap_to_fps = false;
+            sync_opts.insert_unplaced_files = true;
+            sync_opts.create_backup = true;
+
+            const auto summary = proj.apply_sync_and_save(report, sync_opts);
+            all_ok &= expect_true("osp_save_ok", summary.ok);
+            all_ok &= expect_true("osp_backup_created", fs::exists(summary.backup_path));
+            all_ok &= expect_true("osp_counts_ok",
+                                  summary.clips_moved == 1 && summary.clips_added == 2 &&
+                                  summary.protected_clips_untouched == 1 && summary.layers_added == 2);
+
+            // Re-parse saved .osp to verify exact values
+            vaa::JsonValue saved;
+            std::string err;
+            all_ok &= expect_true("osp_saved_json_valid",
+                                  vaa::JsonValue::parse(read_text_file(valid_osp), saved, err));
+            const auto& clips = saved.find("clips")->as_array();
+            all_ok &= expect_true("osp_saved_clip_count_4", clips.size() == 4);
+
+            for (const auto& c : clips) {
+                const std::string fid = c.find("file_id")->as_string();
+                if (fid == "F_S1") {
+                    all_ok &= expect_near("osp_cam1_pos", c.find("position")->as_double(), 1.564, 1e-6);
+                    all_ok &= expect_near("osp_cam1_start", c.find("start")->as_double(), 0.0, 1e-6);
+                } else if (fid == "F_PNG") {
+                    all_ok &= expect_near("osp_png_untouched_pos", c.find("position")->as_double(), 5.25, 1e-6);
+                } else if (fid == "F_PRI") {
+                    all_ok &= expect_near("osp_primary_pos", c.find("position")->as_double(), 0.0, 1e-6);
+                } else if (fid == "F_S2") {
+                    all_ok &= expect_near("osp_cam2_neg_pos", c.find("position")->as_double(), 0.0, 1e-6);
+                    all_ok &= expect_near("osp_cam2_neg_start", c.find("start")->as_double(), 2.65, 1e-6);
+                }
+            }
+        }
+
+        fs::remove_all(tmp_dir, ec);
     }
 
     return all_ok ? 0 : 1;

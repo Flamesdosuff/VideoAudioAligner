@@ -1,4 +1,5 @@
 #include "ffmpeg_audio_analyzer.hpp"
+#include "openshot_project.hpp"
 #include "report_writer.hpp"
 #include "sync_calculator.hpp"
 #include "time_format.hpp"
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <iomanip>
@@ -14,6 +16,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -27,6 +30,17 @@ namespace fs = std::filesystem;
 
 namespace {
 
+fs::path default_openshot_dir() {
+#ifdef _WIN32
+    return fs::path(R"(C:\Users\YEYIAN\OpenshotP)");
+#else
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return fs::path(home) / "OpenshotP";
+    }
+    return fs::path("OpenshotP");
+#endif
+}
+
 struct CliOptions {
     fs::path input_root = "inputsvideos";
     fs::path output_dir = "FilesOutput";
@@ -34,6 +48,13 @@ struct CliOptions {
     bool output_dir_explicit = false;
     std::string report_format = "both"; // "both", "json", "csv"
     vaa::DetectorConfig detector;
+
+    // OpenShot integration options
+    fs::path openshot_dir = default_openshot_dir();
+    fs::path osp_file_explicit;
+    bool enable_openshot = true;
+    vaa::OpenShotSyncOptions openshot_sync;
+
     bool show_help = false;
 };
 
@@ -44,6 +65,13 @@ std::string to_lower_ascii(std::string s) {
         }
     }
     return s;
+}
+
+std::string trim_whitespace(std::string s) {
+    const auto first = s.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    const auto last = s.find_last_not_of(" \t\r\n");
+    return s.substr(first, last - first + 1);
 }
 
 std::string path_to_utf8(const fs::path& p) {
@@ -103,14 +131,15 @@ std::vector<fs::path> collect_media_files(const fs::path& dir) {
 
 void print_help(const char* prog_name) {
     std::cout
-        << "VideoAudioAligner - Detector exacto de inicio de audio y sincronizacion de timeline\n\n"
+        << "VideoAudioAligner - Detector exacto de inicio de audio y sincronizacion con OpenShot (.osp)\n\n"
         << "Uso:\n"
         << "  " << prog_name << " [opciones]\n\n"
         << "Carpetas por defecto:\n"
         << "  inputsvideos/primary/    Video de referencia principal\n"
         << "  inputsvideos/secondary/  Uno o mas videos secundarios a sincronizar\n"
-        << "  FilesOutput/             Carpeta de salida (sync_report.json / sync_report.csv)\n\n"
-        << "Opciones:\n"
+        << "  FilesOutput/             Carpeta de salida (sync_report.json / sync_report.csv)\n"
+        << "  " << path_to_utf8(default_openshot_dir()) << "  Carpeta de proyectos OpenShot (.osp)\n\n"
+        << "Opciones de deteccion de audio:\n"
         << "  --input-dir <ruta>       Carpeta base de entrada (default: inputsvideos)\n"
         << "  --output-dir <ruta>      Carpeta de salida para reportes (default: FilesOutput)\n"
         << "  --threshold-db <dBFS>    Umbral de inicio de audio en dBFS (default: -35.0)\n"
@@ -122,7 +151,14 @@ void print_help(const char* prog_name) {
         << "  --no-backtrack           Desactiva el refinamiento exacto al sample de ataque\n"
         << "  --full-scan              Decodifica el archivo completo (sin parada temprana)\n"
         << "  --format <both|json|csv> Formato de reporte a exportar (default: both)\n"
-        << "  --verbose                Muestra advertencias internas de FFmpeg\n"
+        << "  --verbose                Muestra advertencias internas de FFmpeg\n\n"
+        << "Opciones de integracion con OpenShot (.osp):\n"
+        << "  --openshot-dir <ruta>    Carpeta donde buscar proyectos .osp\n"
+        << "  --osp-file <ruta>        Sincroniza directamente un archivo .osp (sin menu interactivo)\n"
+        << "  --no-openshot            Omite el paso de modificacion de proyectos OpenShot (.osp)\n"
+        << "  --snap-to-fps            Ajusta las posiciones al grid exacto de FPS del .osp (default: 0.001 s)\n"
+        << "  --only-existing-clips    Solo mueve clips ya en el timeline (no agrega archivos sin clip)\n"
+        << "  --no-backup              No genera copia de respaldo .osp.bak antes de guardar\n"
         << "  -h, --help               Muestra esta ayuda\n";
 }
 
@@ -232,6 +268,22 @@ bool parse_cli(int argc, char* argv[], CliOptions& opts) {
                 return false;
             }
             opts.report_format = fmt;
+        } else if (arg == "--openshot-dir") {
+            const char* v = need_value(arg);
+            if (!v) return false;
+            opts.openshot_dir = utf8_to_path(v);
+        } else if (arg == "--osp-file") {
+            const char* v = need_value(arg);
+            if (!v) return false;
+            opts.osp_file_explicit = utf8_to_path(v);
+        } else if (arg == "--no-openshot") {
+            opts.enable_openshot = false;
+        } else if (arg == "--snap-to-fps") {
+            opts.openshot_sync.snap_to_fps = true;
+        } else if (arg == "--only-existing-clips") {
+            opts.openshot_sync.insert_unplaced_files = false;
+        } else if (arg == "--no-backup") {
+            opts.openshot_sync.create_backup = false;
         } else {
             std::cerr << "[ERROR] Argumento desconocido: " << arg << "\n"
                       << "Usa --help para ver las opciones disponibles.\n";
@@ -283,6 +335,214 @@ void print_audio_diagnostics(const vaa::AudioStartResult& r) {
     std::cout << "  Piso de ruido   : RMS " << std::fixed << std::setprecision(1)
               << r.noise_floor_rms_dbfs << " dBFS (pico inicial " << r.noise_floor_peak_dbfs
               << " dBFS) | Post-inicio RMS: " << r.post_onset_rms_dbfs << " dBFS\n";
+}
+
+void print_validation_summary(const vaa::OpenShotValidationResult& val) {
+    print_separator('-');
+    std::cout << " Validacion del proyecto: " << path_to_utf8(val.osp_path.filename()) << "\n";
+    print_separator('-');
+    if (!val.file_loaded) {
+        std::cout << " [INVALIDO] " << val.error_message << "\n";
+        return;
+    }
+
+    std::cout << " FPS del proyecto : " << val.fps_num << "/" << val.fps_den << " ("
+              << std::fixed << std::setprecision(2) << val.project_fps << " fps)\n";
+    std::cout << " Contenido actual : " << val.total_files_in_osp << " archivo(s) en 'files', "
+              << val.total_clips_in_osp << " clip(s) en 'clips'\n";
+    std::cout << " Coincidencias    : Primary " << (val.primary_found ? "1/1" : "0/1")
+              << " | Secondary " << val.matched_secondary_count << "/"
+              << val.expected_secondary_count << "\n";
+
+    if (!val.matched_assets.empty()) {
+        std::cout << "\n Videos de inputsvideos/ detectados (se sincronizaran):\n";
+        for (const auto& m : val.matched_assets) {
+            std::cout << "   - [" << m.role << "] " << m.filename
+                      << "  | clips en timeline: " << m.existing_clip_count
+                      << (m.existing_clip_count == 0 ? " (se agregara al timeline)" : " (se movera)")
+                      << "\n";
+        }
+    }
+
+    if (!val.protected_assets.empty()) {
+        std::cout << "\n Otros archivos/assets detectados (NO se moveran ni modificaran):\n";
+        for (const auto& p : val.protected_assets) {
+            std::cout << "   - [" << p.media_type << " en " << p.source << "] "
+                      << p.osp_path_str << "\n";
+        }
+    }
+
+    if (!val.missing_from_osp.empty()) {
+        std::cout << "\n Videos de inputsvideos/ NO presentes en este .osp:\n";
+        for (const auto& miss : val.missing_from_osp) {
+            std::cout << "   - " << miss << "\n";
+        }
+    }
+
+    for (const auto& w : val.warnings) {
+        std::cout << " [AVISO] " << w << "\n";
+    }
+
+    if (val.is_valid) {
+        std::cout << "\n [VALIDO] El proyecto cumple con las rutas de inputsvideos/ y metadatos OpenShot.\n";
+    } else {
+        std::cout << "\n [INVALIDO] " << val.error_message << "\n";
+    }
+}
+
+void print_openshot_sync_summary(const vaa::OpenShotSyncSummary& summary, bool snap_to_fps) {
+    print_separator('-');
+    if (!summary.ok) {
+        std::cerr << " [ERROR] No se pudo guardar el proyecto OpenShot: "
+                  << summary.error_message << "\n";
+        return;
+    }
+
+    std::cout << " [OK] Proyecto OpenShot actualizado: " << path_to_utf8(summary.osp_path) << "\n";
+    if (!summary.backup_path.empty()) {
+        std::cout << " [OK] Respaldo de seguridad creado : " << path_to_utf8(summary.backup_path)
+                  << "\n";
+    }
+    std::cout << " Precision usada  : "
+              << (snap_to_fps ? "Ajustada al grid de FPS del proyecto"
+                              : "Milesima de segundo (0.001 s / 1 ms)")
+              << "\n";
+    std::cout << " Resumen          : " << summary.clips_moved << " clip(s) movido(s), "
+              << summary.clips_added << " clip(s) agregado(s), "
+              << summary.layers_added << " pista(s) creada(s), "
+              << summary.protected_clips_untouched << " clip(s) externo(s) intacto(s)\n\n";
+
+    for (const auto& ch : summary.changes) {
+        std::cout << "  [" << ch.action << "] (" << ch.role << ") " << ch.filename
+                  << "  | Track/Layer: " << ch.layer << "\n"
+                  << "          position: " << std::fixed << std::setprecision(3)
+                  << ch.old_position_sec << " s -> " << ch.new_position_sec << " s ("
+                  << vaa::format_timecode_ms(ch.new_position_sec * 1000.0) << ")";
+        if (ch.new_start_sec > 0.0 || ch.old_start_sec > 0.0) {
+            std::cout << "  | start (recorte): " << ch.old_start_sec << " s -> "
+                      << ch.new_start_sec << " s ("
+                      << vaa::format_timecode_ms(ch.new_start_sec * 1000.0) << ")";
+        }
+        std::cout << "\n";
+    }
+    print_separator('=');
+}
+
+bool run_openshot_workflow(const vaa::SyncReport& report, const CliOptions& opts) {
+    std::cout << "\n";
+    print_separator('=');
+    std::cout << " Integracion con OpenShot (.osp)\n";
+    print_separator('=');
+
+    // Direct non-interactive mode via --osp-file
+    if (!opts.osp_file_explicit.empty()) {
+        vaa::OpenShotProject proj;
+        vaa::OpenShotValidationResult val;
+        proj.load_and_validate(opts.osp_file_explicit, report, val);
+        print_validation_summary(val);
+        if (!val.is_valid) {
+            return false;
+        }
+        const auto summary = proj.apply_sync_and_save(report, opts.openshot_sync);
+        print_openshot_sync_summary(summary, opts.openshot_sync.snap_to_fps);
+        return summary.ok;
+    }
+
+    // Interactive mode scanning C:\Users\YEYIAN\OpenshotP (or --openshot-dir)
+    std::cout << " Carpeta de proyectos OpenShot: " << path_to_utf8(opts.openshot_dir) << "\n";
+    if (!fs::exists(opts.openshot_dir) || !fs::is_directory(opts.openshot_dir)) {
+        std::cout << " [AVISO] La carpeta de proyectos OpenShot no existe todavia.\n"
+                  << "         Crea '" << path_to_utf8(opts.openshot_dir)
+                  << "' y guarda ahi tus archivos .osp (o usa --openshot-dir).\n";
+        print_separator('=');
+        return true;
+    }
+
+    const auto projects = vaa::OpenShotProject::list_projects(opts.openshot_dir);
+    if (projects.empty()) {
+        std::cout << " [AVISO] No se encontraron archivos .osp en '"
+                  << path_to_utf8(opts.openshot_dir) << "'.\n";
+        print_separator('=');
+        return true;
+    }
+
+    while (true) {
+        std::cout << "\n Proyectos .osp encontrados:\n";
+        for (std::size_t i = 0; i < projects.size(); ++i) {
+            std::error_code ec;
+            const auto bytes = fs::file_size(projects[i], ec);
+            std::cout << "   [" << (i + 1) << "] " << path_to_utf8(projects[i].filename());
+            if (!ec) {
+                std::cout << "  (" << (bytes / 1024) << " KB)";
+            }
+            std::cout << "\n";
+        }
+        std::cout << "   [0] Salir sin modificar ningun proyecto\n\n";
+        std::cout << " Elige el numero del proyecto .osp a validar y sincronizar: " << std::flush;
+
+        std::string line;
+        if (!std::getline(std::cin, line)) {
+            std::cout << "\n [INFO] Entrada finalizada. No se modifico ningun proyecto .osp.\n";
+            print_separator('=');
+            return true;
+        }
+        line = trim_whitespace(line);
+        if (line.empty()) {
+            continue;
+        }
+
+        int choice = -1;
+        try {
+            std::size_t idx = 0;
+            choice = std::stoi(line, &idx);
+            if (idx != line.size()) {
+                choice = -1;
+            }
+        } catch (...) {
+            choice = -1;
+        }
+
+        if (choice == 0) {
+            std::cout << " Saliendo sin modificar proyectos .osp.\n";
+            print_separator('=');
+            return true;
+        }
+        if (choice < 1 || static_cast<std::size_t>(choice) > projects.size()) {
+            std::cout << " [AVISO] Opcion invalida. Ingresa un numero entre 0 y "
+                      << projects.size() << ".\n";
+            continue;
+        }
+
+        const fs::path& selected_osp = projects[static_cast<std::size_t>(choice - 1)];
+        vaa::OpenShotProject proj;
+        vaa::OpenShotValidationResult val;
+        proj.load_and_validate(selected_osp, report, val);
+        print_validation_summary(val);
+
+        if (!val.is_valid) {
+            std::cout << " Puedes elegir otro proyecto de la lista o ingresar 0 para salir.\n";
+            continue;
+        }
+
+        std::cout << "\n ¿Deseas aplicar la sincronizacion y guardar '"
+                  << path_to_utf8(selected_osp.filename()) << "'? [S/n]: " << std::flush;
+        std::string confirm;
+        if (!std::getline(std::cin, confirm)) {
+            std::cout << "\n [INFO] Operacion cancelada.\n";
+            print_separator('=');
+            return true;
+        }
+        confirm = to_lower_ascii(trim_whitespace(confirm));
+        if (!confirm.empty() && confirm != "s" && confirm != "si" && confirm != "y" &&
+            confirm != "yes") {
+            std::cout << " Operacion cancelada. Puedes elegir otro proyecto o 0 para salir.\n";
+            continue;
+        }
+
+        const auto summary = proj.apply_sync_and_save(report, opts.openshot_sync);
+        print_openshot_sync_summary(summary, opts.openshot_sync.snap_to_fps);
+        return summary.ok;
+    }
 }
 
 } // namespace
@@ -475,5 +735,13 @@ int main(int argc, char* argv[]) {
     if (!export_ok || !report.primary.onset_detected) {
         return 2;
     }
+
+    // 5. OpenShot (.osp) project validation & timeline synchronization
+    if (opts.enable_openshot) {
+        if (!run_openshot_workflow(report, opts)) {
+            return 3;
+        }
+    }
+
     return 0;
 }
