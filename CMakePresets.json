@@ -47,7 +47,7 @@
     {
       "name": "windows-vs2022-sln",
       "displayName": "Windows x64 (Visual Studio 2022 .sln)",
-      "description": "Genera una solucion clasica de Visual Studio 2022 (VideoAudioAligner.sln).",
+      "description": "Genera una solucion clasica de Visual Studio 2022 (AVACOC.sln).",
       "generator": "Visual Studio 17 2022",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "architecture": "x64",

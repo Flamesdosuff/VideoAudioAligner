@@ -135,7 +135,7 @@ std::vector<fs::path> collect_media_files(const fs::path& dir) {
 
 void print_help(const char* prog_name) {
     std::cout
-        << "VideoAudioAligner - Detector exacto de inicio de audio y sincronizacion con OpenShot (.osp)\n\n"
+        << "AVACOC - Detector exacto de inicio de audio y sincronizacion con OpenShot (.osp)\n\n"
         << "Uso:\n"
         << "  " << prog_name << " [opciones]\n\n"
         << "Carpetas por defecto:\n"
@@ -568,7 +568,7 @@ int main(int argc, char* argv[]) {
     const fs::path secondary_dir = opts.input_root / "secondary";
 
     print_separator('=');
-    std::cout << " VideoAudioAligner - Sincronizacion Exacta de Inicio de Audio\n";
+    std::cout << " AVACOC - Sincronizacion Exacta de Inicio de Audio\n";
     print_separator('=');
     std::cout << " FFmpeg           : " << vaa::FFmpegAudioAnalyzer::ffmpeg_version_string() << "\n";
     std::cout << " Carpeta entrada  : " << path_to_utf8(fs::weakly_canonical(opts.input_root)) << "\n";

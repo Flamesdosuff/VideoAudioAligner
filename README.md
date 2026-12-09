@@ -1,4 +1,4 @@
-# VideoAudioAligner
+# AVACOC
 
 **Idioma / Language:** [Español](#español) | [English](#english)
 
@@ -12,7 +12,7 @@ Herramienta en **C++20** multiplataforma (Windows / Visual Studio 2022, macOS y 
 ### Estructura del repositorio
 
 ```text
-VideoAudioAligner/
+AVACOC/
 ├── CMakeLists.txt                   # Proyecto C++20 multiplataforma + copia automática de DLLs en Windows
 ├── CMakePresets.json                # Presets listos para Visual Studio 2022, Ninja, vcpkg, macOS y Linux
 ├── vcpkg.json                       # Manifiesto opcional si prefieres vcpkg integrado en Visual Studio
@@ -82,11 +82,11 @@ Esto descarga automáticamente el paquete oficial de desarrollo compartido de FF
 #### Paso 2A: Abrir y compilar directamente en Visual Studio 2022 (Modo Carpeta / CMake — Recomendado)
 
 1. Abre **Visual Studio 2022**.
-2. Ve a **Archivo → Abrir → Carpeta...** y selecciona la carpeta `VideoAudioAligner`.
+2. Ve a **Archivo → Abrir → Carpeta...** y selecciona la carpeta `AVACOC`.
 3. Visual Studio detectará automáticamente `CMakeLists.txt` y `CMakePresets.json`.
 4. En la barra superior, selecciona el preset **`Windows x64 (Visual Studio 2022 / Ninja - Release)`** (o `Debug`).
 5. Espera a que CMake configure (verás `-- Found FFmpeg: .../third_party/ffmpeg/include`).
-6. Selecciona **`VideoAudioAligner.exe`** como elemento de inicio y presiona **F5** (o **Ctrl+F5**).
+6. Selecciona **`AVACOC.exe`** como elemento de inicio y presiona **F5** (o **Ctrl+F5**).
    - CMake copia automáticamente las DLLs de FFmpeg (`avformat-*.dll`, `avcodec-*.dll`, `swresample-*.dll`, `avutil-*.dll`) junto al `.exe`.
    - El directorio de trabajo del depurador ya está configurado en la raíz del repositorio (`VS_DEBUGGER_WORKING_DIRECTORY`).
 
@@ -99,7 +99,7 @@ cmake --preset windows-vs2022-sln
 cmake --build --preset windows-vs2022-sln
 ```
 
-Luego puedes abrir `build\windows-vs2022-sln\VideoAudioAligner.sln` en Visual Studio 2022 (o ejecutar el binario directamente en `build\windows-vs2022-sln\Release\VideoAudioAligner.exe`).
+Luego puedes abrir `build\windows-vs2022-sln\AVACOC.sln` en Visual Studio 2022 (o ejecutar el binario directamente en `build\windows-vs2022-sln\Release\AVACOC.exe`).
 
 ### Compilación en macOS y Linux
 
@@ -109,7 +109,7 @@ Luego puedes abrir `build\windows-vs2022-sln\VideoAudioAligner.sln` en Visual St
 brew install ffmpeg cmake
 cmake --preset macos-release
 cmake --build --preset macos-release
-./build/macos-release/VideoAudioAligner
+./build/macos-release/AVACOC
 ```
 
 #### Linux (Ubuntu / Debian)
@@ -119,7 +119,7 @@ sudo apt update && sudo apt install -y build-essential cmake pkg-config \
   libavformat-dev libavcodec-dev libswresample-dev libavutil-dev
 cmake --preset linux-release
 cmake --build --preset linux-release
-./build/linux-release/VideoAudioAligner
+./build/linux-release/AVACOC
 ```
 
 ### Uso y ajuste del `Threshold`
@@ -129,7 +129,7 @@ cmake --build --preset linux-release
 3. Ejecuta el programa:
 
 ```powershell
-.\build\windows-vs2022-sln\Release\VideoAudioAligner.exe
+.\build\windows-vs2022-sln\Release\AVACOC.exe
 ```
 
 4. Revisa el resumen en consola y los reportes exportados en `FilesOutput/sync_report.json` y `FilesOutput/sync_report.csv`.
@@ -194,7 +194,7 @@ Cross-platform **C++20** tool (Windows / Visual Studio 2022, macOS, and Linux) t
 ### Repository Structure
 
 ```text
-VideoAudioAligner/
+AVACOC/
 ├── CMakeLists.txt                   # Cross-platform C++20 build + automatic FFmpeg DLL copy on Windows
 ├── CMakePresets.json                # Ready-to-use presets for Visual Studio 2022, Ninja, vcpkg, macOS, and Linux
 ├── vcpkg.json                       # Optional manifest if you prefer Visual Studio's built-in vcpkg
@@ -264,11 +264,11 @@ This automatically downloads the official Windows x64 shared development build o
 #### Step 2A: Open & Build Directly in Visual Studio 2022 (Open Folder / CMake — Recommended)
 
 1. Open **Visual Studio 2022**.
-2. Go to **File → Open → Folder...** and select `VideoAudioAligner`.
+2. Go to **File → Open → Folder...** and select `AVACOC`.
 3. Visual Studio automatically detects `CMakeLists.txt` and `CMakePresets.json`.
 4. Select the **`Windows x64 (Visual Studio 2022 / Ninja - Release)`** (or `Debug`) preset from the top toolbar.
 5. Wait for CMake configuration (`-- Found FFmpeg: .../third_party/ffmpeg/include`).
-6. Select **`VideoAudioAligner.exe`** as the startup item and press **F5** (or **Ctrl+F5**).
+6. Select **`AVACOC.exe`** as the startup item and press **F5** (or **Ctrl+F5**).
    - CMake automatically copies the FFmpeg DLLs (`avformat-*.dll`, `avcodec-*.dll`, `swresample-*.dll`, `avutil-*.dll`) next to the `.exe`.
    - The debugger working directory is preconfigured to the repository root (`VS_DEBUGGER_WORKING_DIRECTORY`).
 
@@ -281,7 +281,7 @@ cmake --preset windows-vs2022-sln
 cmake --build --preset windows-vs2022-sln
 ```
 
-You can then open `build\windows-vs2022-sln\VideoAudioAligner.sln` in Visual Studio 2022, or run `build\windows-vs2022-sln\Release\VideoAudioAligner.exe` directly.
+You can then open `build\windows-vs2022-sln\AVACOC.sln` in Visual Studio 2022, or run `build\windows-vs2022-sln\Release\AVACOC.exe` directly.
 
 ### Building on macOS & Linux
 
@@ -291,7 +291,7 @@ You can then open `build\windows-vs2022-sln\VideoAudioAligner.sln` in Visual Stu
 brew install ffmpeg cmake
 cmake --preset macos-release
 cmake --build --preset macos-release
-./build/macos-release/VideoAudioAligner
+./build/macos-release/AVACOC
 ```
 
 #### Linux (Ubuntu / Debian)
@@ -301,7 +301,7 @@ sudo apt update && sudo apt install -y build-essential cmake pkg-config \
   libavformat-dev libavcodec-dev libswresample-dev libavutil-dev
 cmake --preset linux-release
 cmake --build --preset linux-release
-./build/linux-release/VideoAudioAligner
+./build/linux-release/AVACOC
 ```
 
 ### Usage & Tuning the `Threshold`
@@ -311,7 +311,7 @@ cmake --build --preset linux-release
 3. Run the executable:
 
 ```powershell
-.\build\windows-vs2022-sln\Release\VideoAudioAligner.exe
+.\build\windows-vs2022-sln\Release\AVACOC.exe
 ```
 
 4. Review the console summary and exported reports in `FilesOutput/sync_report.json` and `FilesOutput/sync_report.csv`.
