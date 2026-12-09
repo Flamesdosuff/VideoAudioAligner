@@ -1,3 +1,8 @@
+/*
+ * Implementacion del decodificador FFmpeg: abre archivos multimedia, convierte el audio
+ * a PCM mono Float32 respetando timestamps reales y alimenta al detector de inicio de audio.
+ */
+
 #include "ffmpeg_audio_analyzer.hpp"
 #include "audio_onset_detector.hpp"
 
@@ -79,7 +84,7 @@ using SwrCtxPtr = std::unique_ptr<SwrContext, SwrCtxDeleter>;
 using PacketPtr = std::unique_ptr<AVPacket, PacketDeleter>;
 using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;
 
-} // namespace
+}
 
 std::string FFmpegAudioAnalyzer::ffmpeg_version_string() {
     std::ostringstream oss;
@@ -117,7 +122,6 @@ AudioStartResult FFmpegAudioAnalyzer::analyze_file(const std::filesystem::path& 
         return result;
     }
 
-    // Locate best audio stream and its decoder.
     const AVCodec* decoder = nullptr;
     const int audio_stream_idx =
         av_find_best_stream(fmt_ctx.get(), AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
@@ -129,7 +133,6 @@ AudioStartResult FFmpegAudioAnalyzer::analyze_file(const std::filesystem::path& 
 
     AVStream* audio_stream = fmt_ctx->streams[audio_stream_idx];
 
-    // Inspect video stream (optional) for FPS metadata and clip start origin.
     const int video_stream_idx =
         av_find_best_stream(fmt_ctx.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     AVStream* video_stream =
@@ -153,10 +156,6 @@ AudioStartResult FFmpegAudioAnalyzer::analyze_file(const std::filesystem::path& 
             static_cast<double>(audio_stream->duration) * av_q2d(audio_stream->time_base);
     }
 
-    // Determine clip origin (00:00.000 on an NLE timeline).
-    // For video containers (MP4/MOV/MKV/MTS), align relative to the video stream's start_time
-    // so negative AAC priming PTS values are treated as pre-roll (< 0.0 s), while non-zero
-    // transport-stream start offsets (e.g. MPEG-TS starting at 1.4 s) are normalized to 0.0 s.
     double clip_origin_sec = 0.0;
     if (video_stream && video_stream->start_time != AV_NOPTS_VALUE) {
         clip_origin_sec =
@@ -190,8 +189,6 @@ AudioStartResult FFmpegAudioAnalyzer::analyze_file(const std::filesystem::path& 
     result.sample_rate = out_sample_rate;
     result.audio_codec = decoder->name ? decoder->name : "unknown";
 
-    // Configure libswresample to convert any input layout/format -> Mono Float32 PCM
-    // keeping native sample rate so there is zero FIR resampling latency.
     SwrContext* raw_swr = nullptr;
 #if LIBSWRESAMPLE_VERSION_INT >= AV_VERSION_INT(4, 7, 0)
     AVChannelLayout out_ch_layout = AV_CHANNEL_LAYOUT_MONO;
@@ -334,7 +331,6 @@ AudioStartResult FFmpegAudioAnalyzer::analyze_file(const std::filesystem::path& 
             const int send_ret = avcodec_send_packet(codec_ctx.get(), packet.get());
             av_packet_unref(packet.get());
             if (send_ret < 0 && send_ret != AVERROR(EAGAIN)) {
-                // Skip mildly corrupt packets instead of aborting unless fatal.
                 if (config.verbose) {
                     result.error_message = av_error_to_string(send_ret);
                 }
@@ -353,7 +349,6 @@ AudioStartResult FFmpegAudioAnalyzer::analyze_file(const std::filesystem::path& 
     }
 
     if (!early_stopped) {
-        // Flush decoder & resampler at EOF.
         avcodec_send_packet(codec_ctx.get(), nullptr);
         if (!drain_decoder()) {
             return result;
@@ -391,4 +386,4 @@ AudioStartResult FFmpegAudioAnalyzer::analyze_file(const std::filesystem::path& 
     return result;
 }
 
-} // namespace vaa
+}

@@ -1,3 +1,6 @@
+# Configuracion principal de compilacion CMake en C++20: enlaza FFmpeg, compila el ejecutable,
+# copia automaticamente las DLLs en Windows y registra las pruebas unitarias con CTest.
+
 cmake_minimum_required(VERSION 3.20)
 
 project(VideoAudioAligner
@@ -16,7 +19,6 @@ option(VAA_BUILD_TESTS "Build unit tests for onset detection and sync calculatio
 
 find_package(FFmpeg REQUIRED)
 
-# Core DSP, sync & OpenShot project library (no FFmpeg dependency — makes unit testing clean and fast)
 add_library(vaa_core STATIC
     src/types.hpp
     src/time_format.hpp
@@ -33,7 +35,6 @@ add_library(vaa_core STATIC
 )
 target_include_directories(vaa_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-# Main CLI executable with FFmpeg audio decoding
 add_executable(VideoAudioAligner
     src/main.cpp
     src/ffmpeg_audio_analyzer.hpp
@@ -41,7 +42,6 @@ add_executable(VideoAudioAligner
 )
 target_link_libraries(VideoAudioAligner PRIVATE vaa_core FFmpeg::FFmpeg)
 
-# Compiler warnings & UTF-8 source/execution charset on MSVC
 foreach(_tgt vaa_core VideoAudioAligner)
     if(MSVC)
         target_compile_options(${_tgt} PRIVATE /W4 /utf-8 /permissive-)
@@ -51,14 +51,11 @@ foreach(_tgt vaa_core VideoAudioAligner)
     endif()
 endforeach()
 
-# Configure Visual Studio debugger to run from the repository root so relative paths
-# (inputsvideos/ and FilesOutput/) work immediately when pressing F5.
 set_target_properties(VideoAudioAligner PROPERTIES
     VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 set_property(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" PROPERTY VS_STARTUP_PROJECT VideoAudioAligner)
 
-# Automatically copy FFmpeg shared DLLs next to VideoAudioAligner.exe on Windows.
 if(WIN32 AND FFMPEG_RUNTIME_DLLS)
     foreach(_dll IN LISTS FFMPEG_RUNTIME_DLLS)
         add_custom_command(TARGET VideoAudioAligner POST_BUILD

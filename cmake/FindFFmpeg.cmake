@@ -1,16 +1,5 @@
-# Cross-platform FFmpeg finder for VideoAudioAligner
-# Finds: libavformat, libavcodec, libswresample, libavutil
-#
-# Resolution priority:
-#   1. -DFFMPEG_ROOT=<path> or $ENV{FFMPEG_ROOT}
-#   2. ${CMAKE_SOURCE_DIR}/third_party/ffmpeg (created by scripts/setup_ffmpeg_windows.ps1)
-#   3. Standard prefixes (vcpkg, Homebrew /opt/homebrew, /usr/local, C:/ffmpeg)
-#   4. pkg-config fallback on macOS / Linux
-#
-# Outputs:
-#   FFmpeg_FOUND
-#   FFmpeg::FFmpeg (INTERFACE imported target)
-#   FFMPEG_RUNTIME_DLLS (Windows shared DLL paths for post-build copy)
+# Modulo CMake multiplataforma que localiza encabezados, librerias y DLLs de FFmpeg
+# (libavformat, libavcodec, libswresample y libavutil) y expone el target FFmpeg::FFmpeg.
 
 include(FindPackageHandleStandardArgs)
 
@@ -35,7 +24,6 @@ set(_ffmpeg_paths
     "/usr"
 )
 
-# Optional pkg-config hints on Unix/macOS
 if(NOT WIN32)
     find_package(PkgConfig QUIET)
     if(PKG_CONFIG_FOUND)
@@ -72,7 +60,6 @@ foreach(_comp IN LISTS _ffmpeg_components)
     endif()
 endforeach()
 
-# On Windows, collect shared DLLs from the sibling bin/ folder for automatic post-build copying.
 set(FFMPEG_RUNTIME_DLLS "")
 if(WIN32 AND FFMPEG_AVFORMAT_LIBRARY)
     get_filename_component(_ffmpeg_lib_dir "${FFMPEG_AVFORMAT_LIBRARY}" DIRECTORY)

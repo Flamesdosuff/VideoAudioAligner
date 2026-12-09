@@ -1,3 +1,8 @@
+/*
+ * Implementacion del detector de inicio de audio: procesa muestras PCM en streaming,
+ * filtra DC, calcula energia RMS, confirma el inicio sostenido y ajusta al sample exacto.
+ */
+
 #include "audio_onset_detector.hpp"
 #include "time_format.hpp"
 
@@ -10,7 +15,7 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-} // namespace
+}
 
 AudioOnsetDetector::AudioOnsetDetector(int sample_rate, const DetectorConfig& config)
     : sample_rate_(std::max(1, sample_rate)),
@@ -24,20 +29,16 @@ AudioOnsetDetector::AudioOnsetDetector(int sample_rate, const DetectorConfig& co
     confirm_samples_ = static_cast<std::size_t>(
         std::max<long long>(0, std::llround(config_.confirm_ms * sample_rate_ / 1000.0)));
 
-    // 1-pole high-pass filter with ~10 Hz cutoff (phase distortion negligible for onset timing).
     const double cutoff_hz = 10.0;
     dc_r_ = std::exp(-2.0 * kPi * cutoff_hz / static_cast<double>(sample_rate_));
 
     sq_ring_.assign(rms_window_samples_, 0.0);
 
-    // Keep enough lookback history to cover the entire confirmation period + 2x RMS window + margin.
-    const std::size_t extra_margin = static_cast<std::size_t>(sample_rate_ / 20); // 50 ms
+    const std::size_t extra_margin = static_cast<std::size_t>(sample_rate_ / 20);
     const std::size_t lookback_size = confirm_samples_ + rms_window_samples_ * 2 + extra_margin;
     lookback_ring_.resize(std::max<std::size_t>(lookback_size, 2048));
 
-    // Measure opening noise floor over first 250 ms (or until candidate starts).
     noise_floor_max_samples_ = static_cast<std::size_t>(std::max<long long>(1, sample_rate_ / 4));
-    // Measure post-onset RMS over 250 ms after confirmation.
     post_onset_target_samples_ = static_cast<std::size_t>(std::max<long long>(1, sample_rate_ / 4));
 }
 
@@ -59,7 +60,6 @@ void AudioOnsetDetector::push_samples(const float* samples, std::size_t count, d
     for (std::size_t i = 0; i < count; ++i) {
         const double t_sec = first_sample_time_sec + static_cast<double>(i) * inv_sr;
 
-        // Skip encoder priming / pre-roll samples that occur strictly before clip start 00:00.000.
         if (t_sec < 0.0) {
             continue;
         }
@@ -88,7 +88,6 @@ void AudioOnsetDetector::push_samples(const float* samples, std::size_t count, d
             overall_peak_ = abs_y;
         }
 
-        // If onset is already confirmed, only accumulate post-onset level statistics.
         if (confirmed_) {
             if (!post_onset_done_) {
                 post_onset_sum_sq_ += y * y;
@@ -100,7 +99,6 @@ void AudioOnsetDetector::push_samples(const float* samples, std::size_t count, d
             continue;
         }
 
-        // Opening silence noise-floor diagnostic (before any candidate onset begins).
         if (!in_candidate_ && noise_floor_samples_ < noise_floor_max_samples_) {
             noise_floor_sum_sq_ += y * y;
             if (abs_y > noise_floor_peak_) {
@@ -109,7 +107,6 @@ void AudioOnsetDetector::push_samples(const float* samples, std::size_t count, d
             ++noise_floor_samples_;
         }
 
-        // Update sliding RMS ring buffer.
         const double sq = y * y;
         if (sq_count_ < rms_window_samples_) {
             sq_ring_[sq_head_] = sq;
@@ -125,14 +122,12 @@ void AudioOnsetDetector::push_samples(const float* samples, std::size_t count, d
         }
         sq_head_ = (sq_head_ + 1) % rms_window_samples_;
 
-        // Periodically recompute sum_sq_ to avoid floating-point cancellation drift on long files.
         ++samples_since_resum_;
         if (samples_since_resum_ >= static_cast<std::uint64_t>(sample_rate_) * 10ULL) {
             recompute_window_sum_sq();
             samples_since_resum_ = 0;
         }
 
-        // Store sample in lookback ring for sample-level attack backtracking.
         lookback_ring_[lookback_head_] = SamplePoint{static_cast<float>(y), t_sec};
         lookback_head_ = (lookback_head_ + 1) % lookback_ring_.size();
         if (lookback_count_ < lookback_ring_.size()) {
@@ -156,7 +151,7 @@ void AudioOnsetDetector::evaluate_rms_hop() {
     }
 
     const double rms = std::sqrt(std::max(0.0, sum_sq_ / static_cast<double>(sq_count_)));
-    const std::uint64_t current_idx = total_samples_ - 1; // 0-based index of newest sample
+    const std::uint64_t current_idx = total_samples_ - 1;
 
     if (rms >= threshold_linear_) {
         if (!in_candidate_) {
@@ -177,7 +172,6 @@ void AudioOnsetDetector::evaluate_rms_hop() {
             }
         }
     } else {
-        // Dropped below threshold before confirmation completed -> transient noise/click.
         in_candidate_ = false;
     }
 }
@@ -191,7 +185,6 @@ double AudioOnsetDetector::refine_onset_timestamp() const {
     const std::uint64_t oldest_idx = total_samples_ - static_cast<std::uint64_t>(lookback_count_);
 
     auto get_sample = [&](std::uint64_t global_idx) -> const SamplePoint& {
-        // Distance back from newest_idx (0 means newest sample).
         const std::size_t back = static_cast<std::size_t>(newest_idx - global_idx);
         const std::size_t newest_pos =
             (lookback_head_ + lookback_ring_.size() - 1) % lookback_ring_.size();
@@ -207,14 +200,9 @@ double AudioOnsetDetector::refine_onset_timestamp() const {
         return candidate_trigger_time_sec_;
     }
 
-    // Bridge short waveform zero-crossings (up to ~2.5 ms, enough for a 100 Hz half-cycle)
-    // while stopping before any preceding quiet gap so isolated clicks earlier in the RMS
-    // window cannot pull the onset timestamp backwards.
     const std::size_t max_gap_samples = std::max<std::size_t>(
         1, static_cast<std::size_t>(std::llround(2.5 * sample_rate_ / 1000.0)));
 
-    // First locate the latest sample in [search_start, search_end] whose |y| >= threshold.
-    // Because RMS >= threshold at search_end, mathematically at least one sample satisfies this.
     std::uint64_t anchor = search_end;
     bool found_anchor = false;
     for (std::uint64_t idx = search_end + 1; idx-- > search_start;) {
@@ -229,7 +217,6 @@ double AudioOnsetDetector::refine_onset_timestamp() const {
         return get_sample(search_start).time_sec;
     }
 
-    // Walk backward from anchor until we encounter a quiet gap longer than max_gap_samples.
     std::uint64_t earliest_active = anchor;
     std::size_t quiet_run = 0;
 
@@ -282,4 +269,4 @@ double AudioOnsetDetector::overall_peak_dbfs() const {
     return linear_to_db(overall_peak_);
 }
 
-} // namespace vaa
+}

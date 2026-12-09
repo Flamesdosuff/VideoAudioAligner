@@ -1,3 +1,8 @@
+/*
+ * Implementacion del parser y serializador JSON RFC 8259 ordenado, con soporte completo
+ * de UTF-8 y preservacion exacta de numeros originales para editar archivos .osp de forma segura.
+ */
+
 #include "json_value.hpp"
 
 #include <charconv>
@@ -60,7 +65,6 @@ public:
     explicit Parser(std::string_view input) : src_(input) {}
 
     bool parse_document(JsonValue& out, std::string& err) {
-        // Skip optional UTF-8 BOM
         if (src_.size() >= 3 &&
             static_cast<unsigned char>(src_[0]) == 0xEF &&
             static_cast<unsigned char>(src_[1]) == 0xBB &&
@@ -196,7 +200,6 @@ private:
                     case 'u': {
                         std::uint32_t cp = 0;
                         if (!parse_hex4(cp)) return false;
-                        // Handle UTF-16 surrogate pair
                         if (cp >= 0xD800 && cp <= 0xDBFF) {
                             if (pos_ + 2 <= src_.size() && src_[pos_] == '\\' && src_[pos_ + 1] == 'u') {
                                 pos_ += 2;
@@ -272,7 +275,6 @@ private:
         double val = 0.0;
         const auto res = std::from_chars(raw.data(), raw.data() + raw.size(), val);
         if (res.ec != std::errc{}) {
-            // Fallback via strtod for very large/small exponents
             char* endp = nullptr;
             val = std::strtod(raw.c_str(), &endp);
             if (!endp || endp == raw.c_str()) {
@@ -285,7 +287,7 @@ private:
     }
 
     bool parse_array(JsonValue& out, int depth) {
-        ++pos_; // skip '['
+        ++pos_;
         JsonValue::Array arr;
         skip_ws();
         if (pos_ < src_.size() && src_[pos_] == ']') {
@@ -319,7 +321,7 @@ private:
     }
 
     bool parse_object(JsonValue& out, int depth) {
-        ++pos_; // skip '{'
+        ++pos_;
         JsonValue::Object obj;
         skip_ws();
         if (pos_ < src_.size() && src_[pos_] == '}') {
@@ -366,7 +368,7 @@ private:
     std::string error_;
 };
 
-} // namespace
+}
 
 JsonValue JsonValue::make_null() {
     return JsonValue{};
@@ -400,7 +402,6 @@ JsonValue JsonValue::make_number(double val, int max_decimals) {
     oss << std::fixed << std::setprecision(max_decimals) << val;
     std::string s = oss.str();
 
-    // Trim trailing zeros after decimal point while keeping clean JSON syntax.
     if (s.find('.') != std::string::npos) {
         while (!s.empty() && s.back() == '0') {
             s.pop_back();
@@ -580,4 +581,4 @@ void JsonValue::dump_impl(std::string& out, int indent_spaces, int depth) const 
     }
 }
 
-} // namespace vaa
+}

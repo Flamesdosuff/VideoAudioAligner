@@ -1,3 +1,8 @@
+/*
+ * Implementacion de la integracion con OpenShot (.osp): lista proyectos, valida rutas
+ * y metadatos de inputsvideos, protege assets externos y actualiza posiciones con respaldo.
+ */
+
 #include "openshot_project.hpp"
 
 #include <algorithm>
@@ -40,8 +45,8 @@ std::string normalize_slashes(std::string s) {
 }
 
 struct TargetVideoInfo {
-    std::string key;           // unique canonical/role+filename key
-    std::string role;          // "primary" or "secondary"
+    std::string key;
+    std::string role;
     std::string filename;
     std::string lower_filename;
     std::string canonical_lower;
@@ -80,8 +85,6 @@ std::vector<TargetVideoInfo> build_target_videos(const SyncReport& report) {
     return targets;
 }
 
-// Checks whether a path string from an .osp file points inside inputsvideos/
-// AND matches one of our analyzed target videos.
 const TargetVideoInfo* match_inputsvideos_path(const fs::path& osp_dir,
                                                const std::string& osp_raw_path,
                                                const std::vector<TargetVideoInfo>& targets) {
@@ -92,7 +95,6 @@ const TargetVideoInfo* match_inputsvideos_path(const fs::path& osp_dir,
     const std::string norm = normalize_slashes(osp_raw_path);
     const std::string norm_lower = to_lower_ascii(norm);
 
-    // Must reference inputsvideos/ (either explicitly in the path or via resolved canonical path)
     fs::path raw_fs = utf8_to_path(osp_raw_path);
     fs::path resolved = raw_fs.is_absolute() ? raw_fs : (osp_dir / raw_fs);
     std::error_code ec;
@@ -108,14 +110,12 @@ const TargetVideoInfo* match_inputsvideos_path(const fs::path& osp_dir,
         return nullptr;
     }
 
-    // 1. Exact canonical path match (strongest match)
     for (const auto& t : targets) {
         if (!t.canonical_lower.empty() && resolved_lower == t.canonical_lower) {
             return &t;
         }
     }
 
-    // 2. Fallback: exact "inputsvideos/<role>/<filename>" suffix match (in case the .osp was copied)
     for (const auto& t : targets) {
         const std::string expected_suffix = "inputsvideos/" + t.role + "/" + t.lower_filename;
         if (norm_lower.size() >= expected_suffix.size() &&
@@ -129,10 +129,6 @@ const TargetVideoInfo* match_inputsvideos_path(const fs::path& osp_dir,
     return nullptr;
 }
 
-// Validates that an OpenShot file or clip.reader object contains the expected media fields:
-//   "path": "...",
-//   "pixel_format": <number>,
-//   "pixel_ratio": { "den": <number>, "num": <number> }
 bool has_valid_openshot_media_metadata(const JsonValue& media_obj) {
     if (!media_obj.is_object()) {
         return false;
@@ -165,7 +161,6 @@ double quantize_time_sec(double seconds, double project_fps, bool snap_to_fps) {
         const double frames = std::round(seconds * project_fps);
         return frames / project_fps;
     }
-    // Default: 1 millisecond granularity (0.001 s) as supported cleanly by OpenShot.
     return std::round(seconds * 1000.0) / 1000.0;
 }
 
@@ -300,7 +295,7 @@ JsonValue build_openshot_clip_from_file(const JsonValue& file_obj,
     return clip;
 }
 
-} // namespace
+}
 
 std::vector<fs::path> OpenShotProject::list_projects(const fs::path& openshot_dir) {
     std::vector<fs::path> projects;
@@ -385,7 +380,6 @@ bool OpenShotProject::load_and_validate(const fs::path& osp_path,
 
     const fs::path osp_dir = osp_path.parent_path();
 
-    // Map file_id -> file JsonValue for resolving clips if needed
     std::map<std::string, const JsonValue*> files_by_id;
     std::map<std::string, OpenShotMatchedAsset> matched_by_key;
     std::set<std::string> seen_protected;
@@ -423,7 +417,6 @@ bool OpenShotProject::load_and_validate(const fs::path& osp_path,
         }
     }
 
-    // Inspect clips as well
     for (const auto& c : clips_val->as_array()) {
         if (!c.is_object()) continue;
         const JsonValue* reader = c.find("reader");
@@ -529,7 +522,6 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
     const auto targets = build_target_videos(report);
     const fs::path osp_dir = osp_path_.parent_path();
 
-    // Collect existing IDs and file lookups
     std::set<std::string> used_ids;
     std::map<std::string, const JsonValue*> files_by_id;
     std::map<std::string, const JsonValue*> matched_file_by_key;
@@ -548,7 +540,6 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
         }
     }
 
-    // Collect existing layers & occupied layers
     JsonValue* layers_val = root_.find("layers");
     std::set<std::int64_t> existing_layers;
     std::int64_t max_layer_num = 0;
@@ -570,7 +561,6 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
     std::set<std::string> keys_already_on_timeline;
     double max_clip_end_timeline = 0.0;
 
-    // PASS 1: Update existing clips in-place (leaving all non-inputsvideos clips 100% untouched)
     for (auto& clip : clips_val->as_array()) {
         if (!clip.is_object()) continue;
 
@@ -601,7 +591,6 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
 
         const TargetVideoInfo* match = match_inputsvideos_path(osp_dir, raw_path, targets);
         if (!match || !meta_ok || !match->onset_ok) {
-            // Protected asset (PNG, JPG, WEBP, external MP4, etc.) -> DO NOT TOUCH!
             ++summary.protected_clips_untouched;
             continue;
         }
@@ -656,10 +645,7 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
         ++summary.clips_moved;
     }
 
-    // PASS 2: Insert matched inputsvideos files that exist in "files" but have no clip yet
-    // (for example, freshly created projects like Prueba.osp where clips == []).
     if (options.insert_unplaced_files) {
-        // Ensure layers array exists
         if (!layers_val || !layers_val->is_array()) {
             root_.set("layers", JsonValue::make_array());
             layers_val = root_.find("layers");
@@ -746,7 +732,6 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
         }
     }
 
-    // Ensure timeline duration covers all synchronized clips
     if (JsonValue* proj_dur = root_.find("duration"); proj_dur && proj_dur->is_number()) {
         if (max_clip_end_timeline > proj_dur->as_double(0.0)) {
             root_.set("duration", JsonValue::make_int(static_cast<std::int64_t>(
@@ -754,7 +739,6 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
         }
     }
 
-    // Safety backup before overwriting the .osp file
     std::error_code ec;
     if (options.create_backup) {
         fs::path bak_path = osp_path_;
@@ -768,7 +752,6 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
         summary.backup_path = bak_path;
     }
 
-    // Atomic-style write via temporary sibling file
     fs::path tmp_path = osp_path_;
     tmp_path += ".tmp";
     {
@@ -789,7 +772,6 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
 
     fs::rename(tmp_path, osp_path_, ec);
     if (ec) {
-        // On Windows, rename over an existing file may fail on some filesystems; fallback to copy+remove
         ec.clear();
         fs::copy_file(tmp_path, osp_path_, fs::copy_options::overwrite_existing, ec);
         std::error_code rm_ec;
@@ -805,4 +787,4 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
     return summary;
 }
 
-} // namespace vaa
+}

@@ -1,3 +1,8 @@
+/*
+ * Declaracion de la integracion con OpenShot (.osp): busqueda de proyectos,
+ * validacion de rutas de inputsvideos y sincronizacion segura del timeline.
+ */
+
 #pragma once
 
 #include "json_value.hpp"
@@ -11,22 +16,15 @@
 namespace vaa {
 
 struct OpenShotSyncOptions {
-    // If false (default), quantize clip position/start to 1 ms (0.001 s).
-    // If true, snap position/start to the OpenShot project's exact FPS frame grid.
     bool snap_to_fps = false;
-
-    // If matched inputsvideos files are imported in "files" but not yet placed in "clips"
-    // (e.g., freshly created project with imported media), insert them onto timeline tracks.
     bool insert_unplaced_files = true;
-
-    // Create a <project>.osp.bak safety backup before saving changes.
     bool create_backup = true;
 };
 
 struct OpenShotMatchedAsset {
-    std::string role;          // "primary" or "secondary"
+    std::string role;
     std::string filename;
-    std::string osp_path_str;  // raw "path" string inside the .osp file
+    std::string osp_path_str;
     std::string file_id;
     int existing_clip_count = 0;
     bool has_valid_metadata = false;
@@ -35,7 +33,7 @@ struct OpenShotMatchedAsset {
 struct OpenShotProtectedAsset {
     std::string osp_path_str;
     std::string media_type;
-    std::string source;        // "files" or "clips"
+    std::string source;
 };
 
 struct OpenShotValidationResult {
@@ -62,8 +60,8 @@ struct OpenShotValidationResult {
 };
 
 struct OpenShotClipChange {
-    std::string action;        // "MOVED" or "ADDED"
-    std::string role;          // "primary" or "secondary"
+    std::string action;
+    std::string role;
     std::string filename;
     std::string clip_id;
     std::int64_t layer = 0;
@@ -89,18 +87,13 @@ struct OpenShotSyncSummary {
 
 class OpenShotProject {
 public:
-    // Lists all *.osp files directly inside openshot_dir, sorted alphabetically.
     static std::vector<std::filesystem::path> list_projects(
         const std::filesystem::path& openshot_dir);
 
-    // Parses and validates an .osp file against the analyzed SyncReport.
-    // Does NOT modify the file on disk.
     bool load_and_validate(const std::filesystem::path& osp_path,
                            const SyncReport& report,
                            OpenShotValidationResult& out_validation);
 
-    // Applies synchronization to the loaded project and writes it back safely.
-    // Protected assets (PNG, JPG, WEBP, external videos outside inputsvideos/) are untouched.
     OpenShotSyncSummary apply_sync_and_save(const SyncReport& report,
                                             const OpenShotSyncOptions& options);
 
@@ -112,4 +105,4 @@ private:
     bool validated_ = false;
 };
 
-} // namespace vaa
+}

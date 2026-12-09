@@ -1,3 +1,8 @@
+/*
+ * Implementacion del calculo de offset de linea de tiempo entre el video primario
+ * y cada secundario, incluyendo posicion, recorte inicial, frames e instrucciones.
+ */
+
 #include "sync_calculator.hpp"
 #include "time_format.hpp"
 
@@ -21,7 +26,6 @@ SyncEntry compute_sync_entry(const AudioStartResult& primary,
     entry.timeline_offset_ms = primary.onset_ms - secondary.onset_ms;
     entry.timeline_offset_seconds = entry.timeline_offset_ms / 1000.0;
 
-    // Normalize near-zero (-0.0) cleanly.
     if (std::abs(entry.timeline_offset_ms) < 0.0005) {
         entry.timeline_offset_ms = 0.0;
         entry.timeline_offset_seconds = 0.0;
@@ -35,7 +39,6 @@ SyncEntry compute_sync_entry(const AudioStartResult& primary,
         entry.trim_clip_head_ms = -entry.timeline_offset_ms;
     }
 
-    // Compute frame equivalent if FPS is known (prefer primary's FPS since timeline uses primary).
     if (primary.video_fps.has_value()) {
         entry.reference_fps = primary.video_fps;
     } else if (secondary.video_fps.has_value()) {
@@ -74,4 +77,4 @@ SyncEntry compute_sync_entry(const AudioStartResult& primary,
     return entry;
 }
 
-} // namespace vaa
+}

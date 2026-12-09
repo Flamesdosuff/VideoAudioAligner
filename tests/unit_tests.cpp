@@ -1,3 +1,8 @@
+/*
+ * Pruebas unitarias (CTest) que validan el detector de inicio de audio,
+ * el calculo de offsets, el parser JSON y la sincronizacion de proyectos OpenShot (.osp).
+ */
+
 #include "audio_onset_detector.hpp"
 #include "json_value.hpp"
 #include "openshot_project.hpp"
@@ -83,13 +88,12 @@ std::string read_text_file(const fs::path& p) {
     return ss.str();
 }
 
-} // namespace
+}
 
 int main() {
     bool all_ok = true;
     constexpr int kSr = 48000;
 
-    // 1. Clean silence followed by music at exact 12.450 s
     {
         vaa::DetectorConfig cfg;
         cfg.threshold_dbfs = -35.0;
@@ -102,7 +106,6 @@ int main() {
         all_ok &= expect_near("clean_onset_12450ms", det.onset_ms(), 12450.0, 1.0);
     }
 
-    // 2. Room noise (-55 dBFS) + two isolated 10 ms clicks + DC offset + music at 3.250 s
     {
         vaa::DetectorConfig cfg;
         cfg.threshold_dbfs = -35.0;
@@ -123,7 +126,6 @@ int main() {
         all_ok &= expect_near("noisy_clicks_onset_3250ms", det.onset_ms(), 3250.0, 1.5);
     }
 
-    // 3. Pure silence -> must NOT detect onset
     {
         vaa::DetectorConfig cfg;
         cfg.threshold_dbfs = -35.0;
@@ -135,7 +137,6 @@ int main() {
         all_ok &= expect_true("silence_not_detected", !det.is_confirmed());
     }
 
-    // 4. Sync math: Primary = 12.450 s, Secondary = 15.100 s -> offset = -2.650 s
     {
         vaa::AudioStartResult primary;
         primary.ok = true;
@@ -158,7 +159,6 @@ int main() {
                               vaa::format_timecode_ms(sync.timeline_offset_ms, true) == "-00:02.650");
     }
 
-    // 5. Sync math: Primary = 15.100 s, Secondary = 12.450 s -> offset = +2.650 s
     {
         vaa::AudioStartResult primary;
         primary.ok = true;
@@ -180,7 +180,6 @@ int main() {
                               vaa::format_timecode_ms(sync.timeline_offset_ms, true) == "+00:02.650");
     }
 
-    // 6. JsonValue lossless order & raw number round-trip
     {
         const std::string sample = R"({"z": 56.40306091308594, "a": [true, false, null, "hola \"mundo\""]})";
         vaa::JsonValue root;
@@ -192,7 +191,6 @@ int main() {
                               root.find("z")->raw_number() == "56.40306091308594");
     }
 
-    // 7. OpenShotProject validation, protected PNG/external clip preservation, and sync
     {
         const fs::path tmp_dir = fs::temp_directory_path() / "vaa_osp_unit_test";
         std::error_code ec;
@@ -212,7 +210,7 @@ int main() {
         sec1.onset_detected = true;
         sec1.filename = "cam1.mp4";
         sec1.file_path = tmp_dir / "inputsvideos" / "secondary" / "cam1.mp4";
-        sec1.onset_ms = 435.6; // offset = +1564.4 ms -> 1.564 s
+        sec1.onset_ms = 435.6;
         sec1.onset_seconds = 0.4356;
 
         vaa::AudioStartResult sec2;
@@ -220,13 +218,12 @@ int main() {
         sec2.onset_detected = true;
         sec2.filename = "cam2.mp4";
         sec2.file_path = tmp_dir / "inputsvideos" / "secondary" / "cam2.mp4";
-        sec2.onset_ms = 4650.2; // offset = -2650.2 ms -> pos=0, start=2.65 s
+        sec2.onset_ms = 4650.2;
         sec2.onset_seconds = 4.6502;
 
         report.secondaries.push_back(vaa::compute_sync_entry(report.primary, sec1));
         report.secondaries.push_back(vaa::compute_sync_entry(report.primary, sec2));
 
-        // 7a. Invalid .osp (no inputsvideos paths) -> must fail validation
         const fs::path invalid_osp = tmp_dir / "invalid.osp";
         write_text_file(invalid_osp, R"({
             "fps": { "num": 60, "den": 1 },
@@ -243,10 +240,6 @@ int main() {
                                   !proj.load_and_validate(invalid_osp, report, val) && !val.is_valid);
         }
 
-        // 7b. Valid .osp with:
-        //   - existing clip for cam1 (to be MOVED to 1.564 s)
-        //   - existing protected PNG clip (MUST STAY AT pos=5.25, untouched!)
-        //   - unplaced files for main.mp4 and cam2.mp4 (to be ADDED on free layers, cam2 with start=2.65 s)
         const fs::path valid_osp = tmp_dir / "valid.osp";
         write_text_file(valid_osp, R"({
             "fps": { "num": 60, "den": 1 },
@@ -292,7 +285,6 @@ int main() {
                                   summary.clips_moved == 1 && summary.clips_added == 2 &&
                                   summary.protected_clips_untouched == 1 && summary.layers_added == 2);
 
-            // Re-parse saved .osp to verify exact values
             vaa::JsonValue saved;
             std::string err;
             all_ok &= expect_true("osp_saved_json_valid",

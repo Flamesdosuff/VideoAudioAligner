@@ -1,3 +1,8 @@
+/*
+ * Implementacion del exportador de reportes que guarda los tiempos de inicio de audio,
+ * offsets y diagnosticos en sync_report.json y sync_report.csv.
+ */
+
 #include "report_writer.hpp"
 #include "time_format.hpp"
 
@@ -108,7 +113,7 @@ void write_audio_fields_json(std::ostream& out,
     out << indent << "\"analyzed_peak_dbfs\": " << fmt_num(r.analyzed_peak_dbfs, 2);
 }
 
-} // namespace
+}
 
 bool ReportWriter::write_json(const SyncReport& report,
                               const std::filesystem::path& output_path,
@@ -220,7 +225,6 @@ bool ReportWriter::write_csv(const SyncReport& report,
            "trim_clip_head_ms,trim_clip_head_timecode,"
            "offset_frames,reference_fps,noise_floor_rms_dbfs,post_onset_rms_dbfs,editor_instruction\n";
 
-    // Primary row
     {
         const auto& p = report.primary;
         const std::string status = !p.ok ? ("ERROR: " + p.error_message)
@@ -241,7 +245,6 @@ bool ReportWriter::write_csv(const SyncReport& report,
             << csv_escape("Clip de referencia principal colocado en 00:00.000.") << "\n";
     }
 
-    // Secondary rows
     for (const auto& s : report.secondaries) {
         const auto& a = s.audio;
         const bool synced = report.primary.ok && report.primary.onset_detected && a.ok && a.onset_detected;
@@ -274,4 +277,4 @@ bool ReportWriter::write_csv(const SyncReport& report,
     return true;
 }
 
-} // namespace vaa
+}

@@ -1,3 +1,8 @@
+/*
+ * Punto de entrada CLI: procesa argumentos, analiza los videos de inputsvideos/,
+ * imprime el resumen, exporta sync_report.json/csv y ejecuta el flujo de OpenShot (.osp).
+ */
+
 #include "ffmpeg_audio_analyzer.hpp"
 #include "openshot_project.hpp"
 #include "report_writer.hpp"
@@ -46,10 +51,9 @@ struct CliOptions {
     fs::path output_dir = "FilesOutput";
     bool input_root_explicit = false;
     bool output_dir_explicit = false;
-    std::string report_format = "both"; // "both", "json", "csv"
+    std::string report_format = "both";
     vaa::DetectorConfig detector;
 
-    // OpenShot integration options
     fs::path openshot_dir = default_openshot_dir();
     fs::path osp_file_explicit;
     bool enable_openshot = true;
@@ -293,8 +297,6 @@ bool parse_cli(int argc, char* argv[], CliOptions& opts) {
     return true;
 }
 
-// If launched from build/Release or out/build/... without explicit paths, walk up a few
-// directories to find the repo root containing "inputsvideos".
 void resolve_default_paths(CliOptions& opts) {
     if (opts.input_root_explicit) {
         return;
@@ -434,7 +436,6 @@ bool run_openshot_workflow(const vaa::SyncReport& report, const CliOptions& opts
     std::cout << " Integracion con OpenShot (.osp)\n";
     print_separator('=');
 
-    // Direct non-interactive mode via --osp-file
     if (!opts.osp_file_explicit.empty()) {
         vaa::OpenShotProject proj;
         vaa::OpenShotValidationResult val;
@@ -448,7 +449,6 @@ bool run_openshot_workflow(const vaa::SyncReport& report, const CliOptions& opts
         return summary.ok;
     }
 
-    // Interactive mode scanning C:\Users\YEYIAN\OpenshotP (or --openshot-dir)
     std::cout << " Carpeta de proyectos OpenShot: " << path_to_utf8(opts.openshot_dir) << "\n";
     if (!fs::exists(opts.openshot_dir) || !fs::is_directory(opts.openshot_dir)) {
         std::cout << " [AVISO] La carpeta de proyectos OpenShot no existe todavia.\n"
@@ -545,7 +545,7 @@ bool run_openshot_workflow(const vaa::SyncReport& report, const CliOptions& opts
     }
 }
 
-} // namespace
+}
 
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
@@ -581,7 +581,6 @@ int main(int argc, char* argv[]) {
               << " ms | Hop: " << opts.detector.hop_ms << " ms\n";
     print_separator('-');
 
-    // Validate folder structure clearly.
     if (!fs::exists(opts.input_root) || !fs::is_directory(opts.input_root)) {
         std::cerr << "\n[ERROR] No existe la carpeta base de entrada: "
                   << path_to_utf8(opts.input_root) << "\n"
@@ -618,7 +617,6 @@ int main(int argc, char* argv[]) {
         secondary_files = collect_media_files(secondary_dir);
     }
 
-    // 1. Analyze Primary Video
     std::cout << "[PRIMARY] Analizando: " << path_to_utf8(primary_files.front().filename()) << " ...\n";
     vaa::SyncReport report;
     report.generated_at_iso = current_iso_timestamp();
@@ -647,7 +645,6 @@ int main(int argc, char* argv[]) {
     print_audio_diagnostics(report.primary);
     std::cout << "\n";
 
-    // 2. Analyze Secondary Videos
     if (!secondary_dir_exists) {
         std::cout << "[AVISO] No existe la carpeta de videos secundarios: "
                   << path_to_utf8(secondary_dir) << "\n"
@@ -699,7 +696,6 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // 3. Summary Legend
     print_separator('-');
     std::cout << " Convencion de signo (Primary colocado en 00:00.000):\n"
               << "   Offset = T_primary - T_secondary\n"
@@ -708,7 +704,6 @@ int main(int argc, char* argv[]) {
               << "                  (In-point = |Offset|) y colocalo en 00:00.000 (o muevelo a -|Offset|).\n";
     print_separator('-');
 
-    // 4. Export reports
     bool export_ok = true;
     if (opts.report_format == "both" || opts.report_format == "json") {
         const fs::path json_path = opts.output_dir / "sync_report.json";
@@ -736,7 +731,6 @@ int main(int argc, char* argv[]) {
         return 2;
     }
 
-    // 5. OpenShot (.osp) project validation & timeline synchronization
     if (opts.enable_openshot) {
         if (!run_openshot_workflow(report, opts)) {
             return 3;

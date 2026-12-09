@@ -1,3 +1,8 @@
+/*
+ * Funciones auxiliares para convertir entre dBFS y amplitud lineal,
+ * asi como formatear tiempos en milisegundos, segundos y formato MM:SS.mmm.
+ */
+
 #pragma once
 
 #include <cmath>
@@ -19,8 +24,6 @@ inline double linear_to_db(double amplitude) {
     return 20.0 * std::log10(amplitude);
 }
 
-// Formats milliseconds as MM:SS.mmm (or HH:MM:SS.mmm if >= 1 hour).
-// When always_sign is true, prepends '+' or '-' (and '+' for 0).
 inline std::string format_timecode_ms(double ms, bool always_sign = false) {
     const long long total_ms = std::llround(std::abs(ms));
     std::string sign;
@@ -68,4 +71,4 @@ inline std::string format_ms(double ms, int precision = 3, bool always_sign = fa
     return oss.str();
 }
 
-} // namespace vaa
+}

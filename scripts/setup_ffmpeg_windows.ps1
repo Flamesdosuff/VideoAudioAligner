@@ -1,17 +1,8 @@
 <#
-.SYNOPSIS
-    Downloads and installs the prebuilt FFmpeg Windows x64 shared development SDK
-    (headers, MSVC .lib import libraries, and .dll binaries) into third_party/ffmpeg.
-
-.PARAMETER License
-    "gpl" (default, widest codec support) or "lgpl".
-
-.PARAMETER TargetDir
-    Destination directory (default: <repo_root>/third_party/ffmpeg).
-
-.EXAMPLE
-    powershell -ExecutionPolicy Bypass -File scripts\setup_ffmpeg_windows.ps1
+Descarga e instala automaticamente el SDK compartido de FFmpeg para Windows x64
+(encabezados, librerias .lib para MSVC y binarios .dll) dentro de third_party/ffmpeg.
 #>
+
 param(
     [ValidateSet("gpl", "lgpl")]
     [string]$License = "gpl",

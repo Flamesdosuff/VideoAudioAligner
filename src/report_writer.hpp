@@ -1,3 +1,7 @@
+/*
+ * Declaracion del exportador de reportes de sincronizacion en formatos JSON y CSV.
+ */
+
 #pragma once
 
 #include "types.hpp"
@@ -18,4 +22,4 @@ public:
                           std::string& error_out);
 };
 
-} // namespace vaa
+}
