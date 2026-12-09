@@ -1,4 +1,20 @@
 /*
+ * AVAOC (Aligner Video Audio and Other Cases) - Exact audio start detector and timeline synchronizer for musical videos and OpenShot (.osp).
+ * Copyright (C) 2026  Diego Teren Lara Montero (Flamesdostuff)
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
  * Punto de entrada CLI: procesa argumentos, analiza los videos de inputsvideos/,
  * imprime el resumen, exporta sync_report.json/csv y ejecuta el flujo de OpenShot (.osp).
  */
@@ -135,7 +151,7 @@ std::vector<fs::path> collect_media_files(const fs::path& dir) {
 
 void print_help(const char* prog_name) {
     std::cout
-        << "AVACOC - Detector exacto de inicio de audio y sincronizacion con OpenShot (.osp)\n\n"
+        << "AVAOC (Alineador Video Audio y Otras Cosas) - Detector exacto de inicio de audio y OpenShot (.osp)\n\n"
         << "Uso:\n"
         << "  " << prog_name << " [opciones]\n\n"
         << "Carpetas por defecto:\n"
@@ -568,7 +584,8 @@ int main(int argc, char* argv[]) {
     const fs::path secondary_dir = opts.input_root / "secondary";
 
     print_separator('=');
-    std::cout << " AVACOC - Sincronizacion Exacta de Inicio de Audio\n";
+    std::cout << " AVAOC (Alineador Video Audio y Otras Cosas)\n";
+    std::cout << " Copyright (C) 2026 Diego Teren Lara Montero (Flamesdostuff) | GNU AGPLv3\n";
     print_separator('=');
     std::cout << " FFmpeg           : " << vaa::FFmpegAudioAnalyzer::ffmpeg_version_string() << "\n";
     std::cout << " Carpeta entrada  : " << path_to_utf8(fs::weakly_canonical(opts.input_root)) << "\n";

@@ -1,4 +1,6 @@
-# AVACOC
+# AVAOC
+
+> **ES:** *Alineador Video Audio y Otras Cosas* | **EN:** *Aligner Video Audio and Other Cases*
 
 **Idioma / Language:** [Español](#español) | [English](#english)
 
@@ -7,12 +9,12 @@
 <a id="español"></a>
 ## Español
 
-Herramienta en **C++20** multiplataforma (Windows / Visual Studio 2022, macOS y Linux) que decodifica el audio PCM de videos musicales mediante las librerías nativas de **FFmpeg** (`libavformat`, `libavcodec`, `libswresample`, `libavutil`), detecta el **inicio exacto del audio real** con precisión de milisegundos, calcula el **offset exacto de sincronización** para tu editor de video y puede sincronizar directamente proyectos de **OpenShot (`.osp`)**.
+**AVAOC (Alineador Video Audio y Otras Cosas)** es una herramienta en **C++20** multiplataforma (Windows / Visual Studio 2022, macOS y Linux) que decodifica el audio PCM de videos musicales mediante las librerías nativas de **FFmpeg** (`libavformat`, `libavcodec`, `libswresample`, `libavutil`), detecta el **inicio exacto del audio real** con precisión de milisegundos, calcula el **offset exacto de sincronización** para tu editor de video y puede sincronizar directamente proyectos de **OpenShot (`.osp`)**.
 
 ### Estructura del repositorio
 
 ```text
-AVACOC/
+AVAOC/
 ├── CMakeLists.txt                   # Proyecto C++20 multiplataforma + copia automática de DLLs en Windows
 ├── CMakePresets.json                # Presets listos para Visual Studio 2022, Ninja, vcpkg, macOS y Linux
 ├── vcpkg.json                       # Manifiesto opcional si prefieres vcpkg integrado en Visual Studio
@@ -82,11 +84,11 @@ Esto descarga automáticamente el paquete oficial de desarrollo compartido de FF
 #### Paso 2A: Abrir y compilar directamente en Visual Studio 2022 (Modo Carpeta / CMake — Recomendado)
 
 1. Abre **Visual Studio 2022**.
-2. Ve a **Archivo → Abrir → Carpeta...** y selecciona la carpeta `AVACOC`.
+2. Ve a **Archivo → Abrir → Carpeta...** y selecciona la carpeta `AVAOC`.
 3. Visual Studio detectará automáticamente `CMakeLists.txt` y `CMakePresets.json`.
 4. En la barra superior, selecciona el preset **`Windows x64 (Visual Studio 2022 / Ninja - Release)`** (o `Debug`).
 5. Espera a que CMake configure (verás `-- Found FFmpeg: .../third_party/ffmpeg/include`).
-6. Selecciona **`AVACOC.exe`** como elemento de inicio y presiona **F5** (o **Ctrl+F5**).
+6. Selecciona **`AVAOC.exe`** como elemento de inicio y presiona **F5** (o **Ctrl+F5**).
    - CMake copia automáticamente las DLLs de FFmpeg (`avformat-*.dll`, `avcodec-*.dll`, `swresample-*.dll`, `avutil-*.dll`) junto al `.exe`.
    - El directorio de trabajo del depurador ya está configurado en la raíz del repositorio (`VS_DEBUGGER_WORKING_DIRECTORY`).
 
@@ -99,7 +101,7 @@ cmake --preset windows-vs2022-sln
 cmake --build --preset windows-vs2022-sln
 ```
 
-Luego puedes abrir `build\windows-vs2022-sln\AVACOC.sln` en Visual Studio 2022 (o ejecutar el binario directamente en `build\windows-vs2022-sln\Release\AVACOC.exe`).
+Luego puedes abrir `build\windows-vs2022-sln\AVAOC.sln` en Visual Studio 2022 (o ejecutar el binario directamente en `build\windows-vs2022-sln\Release\AVAOC.exe`).
 
 ### Compilación en macOS y Linux
 
@@ -109,7 +111,7 @@ Luego puedes abrir `build\windows-vs2022-sln\AVACOC.sln` en Visual Studio 2022 (
 brew install ffmpeg cmake
 cmake --preset macos-release
 cmake --build --preset macos-release
-./build/macos-release/AVACOC
+./build/macos-release/AVAOC
 ```
 
 #### Linux (Ubuntu / Debian)
@@ -119,7 +121,7 @@ sudo apt update && sudo apt install -y build-essential cmake pkg-config \
   libavformat-dev libavcodec-dev libswresample-dev libavutil-dev
 cmake --preset linux-release
 cmake --build --preset linux-release
-./build/linux-release/AVACOC
+./build/linux-release/AVAOC
 ```
 
 ### Uso y ajuste del `Threshold`
@@ -129,7 +131,7 @@ cmake --build --preset linux-release
 3. Ejecuta el programa:
 
 ```powershell
-.\build\windows-vs2022-sln\Release\AVACOC.exe
+.\build\windows-vs2022-sln\Release\AVAOC.exe
 ```
 
 4. Revisa el resumen en consola y los reportes exportados en `FilesOutput/sync_report.json` y `FilesOutput/sync_report.csv`.
@@ -184,17 +186,32 @@ Piso de ruido   : RMS -58.5 dBFS (pico inicial -54.8 dBFS) | Post-inicio RMS: -8
   - *Canción que arranca con un fade-in suave o nota acústica tenue:* baja a `-45` o `-50 dBFS`.
   - *Chasquidos o clics al presionar grabar antes de la música:* mantén `--confirm-ms` entre `40` y `80` ms.
 
+### Licencia
+
+Este proyecto está licenciado bajo la **GNU Affero General Public License v3.0 o posterior (GNU AGPLv3)**.  
+Consulta el archivo [LICENSE](LICENSE) para ver los términos completos.
+
+```text
+AVAOC (Aligner Video Audio and Other Cases) - Exact audio start detector and timeline synchronizer for musical videos and OpenShot (.osp).
+Copyright (C) 2026  Diego Teren Lara Montero (Flamesdostuff)
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+```
+
 ---
 
 <a id="english"></a>
 ## English
 
-Cross-platform **C++20** tool (Windows / Visual Studio 2022, macOS, and Linux) that decodes PCM audio from musical videos using native **FFmpeg** libraries (`libavformat`, `libavcodec`, `libswresample`, `libavutil`), detects the **exact start of real audio** with millisecond precision, computes the **exact timeline sync offset** for your video editor (Premiere Pro, DaVinci Resolve, Final Cut Pro, CapCut, etc.), and directly synchronizes **OpenShot (`.osp`)** project files.
+**AVAOC (Aligner Video Audio and Other Cases)** is a cross-platform **C++20** tool (Windows / Visual Studio 2022, macOS, and Linux) that decodes PCM audio from musical videos using native **FFmpeg** libraries (`libavformat`, `libavcodec`, `libswresample`, `libavutil`), detects the **exact start of real audio** with millisecond precision, computes the **exact timeline sync offset** for your video editor (Premiere Pro, DaVinci Resolve, Final Cut Pro, CapCut, etc.), and directly synchronizes **OpenShot (`.osp`)** project files.
 
 ### Repository Structure
 
 ```text
-AVACOC/
+AVAOC/
 ├── CMakeLists.txt                   # Cross-platform C++20 build + automatic FFmpeg DLL copy on Windows
 ├── CMakePresets.json                # Ready-to-use presets for Visual Studio 2022, Ninja, vcpkg, macOS, and Linux
 ├── vcpkg.json                       # Optional manifest if you prefer Visual Studio's built-in vcpkg
@@ -264,11 +281,11 @@ This automatically downloads the official Windows x64 shared development build o
 #### Step 2A: Open & Build Directly in Visual Studio 2022 (Open Folder / CMake — Recommended)
 
 1. Open **Visual Studio 2022**.
-2. Go to **File → Open → Folder...** and select `AVACOC`.
+2. Go to **File → Open → Folder...** and select `AVAOC`.
 3. Visual Studio automatically detects `CMakeLists.txt` and `CMakePresets.json`.
 4. Select the **`Windows x64 (Visual Studio 2022 / Ninja - Release)`** (or `Debug`) preset from the top toolbar.
 5. Wait for CMake configuration (`-- Found FFmpeg: .../third_party/ffmpeg/include`).
-6. Select **`AVACOC.exe`** as the startup item and press **F5** (or **Ctrl+F5**).
+6. Select **`AVAOC.exe`** as the startup item and press **F5** (or **Ctrl+F5**).
    - CMake automatically copies the FFmpeg DLLs (`avformat-*.dll`, `avcodec-*.dll`, `swresample-*.dll`, `avutil-*.dll`) next to the `.exe`.
    - The debugger working directory is preconfigured to the repository root (`VS_DEBUGGER_WORKING_DIRECTORY`).
 
@@ -281,7 +298,7 @@ cmake --preset windows-vs2022-sln
 cmake --build --preset windows-vs2022-sln
 ```
 
-You can then open `build\windows-vs2022-sln\AVACOC.sln` in Visual Studio 2022, or run `build\windows-vs2022-sln\Release\AVACOC.exe` directly.
+You can then open `build\windows-vs2022-sln\AVAOC.sln` in Visual Studio 2022, or run `build\windows-vs2022-sln\Release\AVAOC.exe` directly.
 
 ### Building on macOS & Linux
 
@@ -291,7 +308,7 @@ You can then open `build\windows-vs2022-sln\AVACOC.sln` in Visual Studio 2022, o
 brew install ffmpeg cmake
 cmake --preset macos-release
 cmake --build --preset macos-release
-./build/macos-release/AVACOC
+./build/macos-release/AVAOC
 ```
 
 #### Linux (Ubuntu / Debian)
@@ -301,7 +318,7 @@ sudo apt update && sudo apt install -y build-essential cmake pkg-config \
   libavformat-dev libavcodec-dev libswresample-dev libavutil-dev
 cmake --preset linux-release
 cmake --build --preset linux-release
-./build/linux-release/AVACOC
+./build/linux-release/AVAOC
 ```
 
 ### Usage & Tuning the `Threshold`
@@ -311,7 +328,7 @@ cmake --build --preset linux-release
 3. Run the executable:
 
 ```powershell
-.\build\windows-vs2022-sln\Release\AVACOC.exe
+.\build\windows-vs2022-sln\Release\AVAOC.exe
 ```
 
 4. Review the console summary and exported reports in `FilesOutput/sync_report.json` and `FilesOutput/sync_report.csv`.
@@ -365,3 +382,18 @@ Piso de ruido   : RMS -58.5 dBFS (pico inicial -54.8 dBFS) | Post-inicio RMS: -8
   - *Camera mic hiss or AC noise (`-45` to `-38 dBFS`):* raise to `-28` or `-25 dBFS` and increase `--confirm-ms 60`.
   - *Soft fade-in or quiet acoustic intro:* lower to `-45` or `-50 dBFS`.
   - *Clicks or button pops before the music starts:* keep `--confirm-ms` between `40` and `80` ms.
+
+### License
+
+This project is licensed under the **GNU Affero General Public License v3.0 or later (GNU AGPLv3)**.  
+See the [LICENSE](LICENSE) file for the full license text.
+
+```text
+AVAOC (Aligner Video Audio and Other Cases) - Exact audio start detector and timeline synchronizer for musical videos and OpenShot (.osp).
+Copyright (C) 2026  Diego Teren Lara Montero (Flamesdostuff)
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+```
