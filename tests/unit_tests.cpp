@@ -21,11 +21,14 @@
 
 #include "audio_onset_detector.hpp"
 #include "json_value.hpp"
-#include "openshot_project.hpp"
+#include "openshot_common.hpp"
+#include "openshot_ordenar.hpp"
+#include "openshot_sync.hpp"
 #include "sync_calculator.hpp"
 #include "time_format.hpp"
 #include "types.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -250,7 +253,7 @@ int main() {
             "layers": []
         })");
         {
-            vaa::OpenShotProject proj;
+            vaa::OpenShotSync proj;
             vaa::OpenShotValidationResult val;
             all_ok &= expect_true("osp_rejects_non_inputsvideos",
                                   !proj.load_and_validate(invalid_osp, report, val) && !val.is_valid);
@@ -283,7 +286,7 @@ int main() {
         })");
 
         {
-            vaa::OpenShotProject proj;
+            vaa::OpenShotSync proj;
             vaa::OpenShotValidationResult val;
             all_ok &= expect_true("osp_validates_mixed_project",
                                   proj.load_and_validate(valid_osp, report, val) && val.is_valid);
@@ -294,7 +297,7 @@ int main() {
             sync_opts.insert_unplaced_files = true;
             sync_opts.create_backup = true;
 
-            const auto summary = proj.apply_sync_and_save(report, sync_opts);
+            const auto summary = proj.apply_and_save(report, sync_opts);
             all_ok &= expect_true("osp_save_ok", summary.ok);
             all_ok &= expect_true("osp_backup_created", fs::exists(summary.backup_path));
             all_ok &= expect_true("osp_counts_ok",
@@ -323,6 +326,120 @@ int main() {
                 }
             }
         }
+
+        fs::remove_all(tmp_dir, ec);
+    }
+
+    {
+        std::vector<std::string> names = {"10.png", "2.png", "1.png", "img10.png", "img2.png", "3.png"};
+        std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
+            return vaa::openshot::natural_alphanumeric_less(a, b);
+        });
+        all_ok &= expect_true("natural_sort_order",
+                              names[0] == "1.png" && names[1] == "2.png" &&
+                              names[2] == "3.png" && names[3] == "10.png" &&
+                              names[4] == "img2.png" && names[5] == "img10.png");
+        all_ok &= expect_true("track_to_layer_simple",
+                              vaa::openshot::track_number_to_layer(5) == 5000000 &&
+                              vaa::openshot::layer_to_track_number(5000000) == 5);
+
+        const fs::path tmp_dir = fs::temp_directory_path() / "vaa_osp_ordenar_test";
+        std::error_code ec;
+        fs::remove_all(tmp_dir, ec);
+        fs::create_directories(tmp_dir / "ordenar", ec);
+
+        const fs::path osp_path = tmp_dir / "ordenar_test.osp";
+        write_text_file(osp_path, R"({
+            "fps": { "num": 60, "den": 1 },
+            "duration": 300,
+            "files": [
+                { "id": "F_VID", "media_type": "video", "duration": 25.0, "path": "videos/existing.mp4", "pixel_format": 0, "pixel_ratio": { "num": 1, "den": 1 } }
+            ],
+            "layers": [
+                { "id": "L1", "label": "", "number": 1000000, "y": 0, "lock": false },
+                { "id": "L2", "label": "", "number": 2000000, "y": 0, "lock": false }
+            ],
+            "clips": [
+                {
+                    "id": "C_VID", "file_id": "F_VID", "layer": 1000000, "position": 3.5, "start": 0, "end": 25.0, "duration": 25.0,
+                    "reader": { "media_type": "video", "path": "videos/existing.mp4", "pixel_format": 0, "pixel_ratio": { "num": 1, "den": 1 } }
+                }
+            ]
+        })");
+
+        auto make_img = [&](const std::string& fn) {
+            vaa::OrdenarMediaItem it;
+            it.file_path = tmp_dir / "ordenar" / fn;
+            it.filename = fn;
+            it.media_type = "image";
+            it.is_image = true;
+            it.use_qt_image_reader = true;
+            it.width = 1080;
+            it.height = 1920;
+            it.file_size = 12345;
+            it.duration_seconds = 3600.0;
+            return it;
+        };
+
+        std::vector<vaa::OrdenarMediaItem> items = {
+            make_img("10.png"), make_img("2.png"), make_img("1.png")
+        };
+
+        vaa::OpenShotOrdenar proj;
+        vaa::OpenShotOrdenarValidation val;
+        all_ok &= expect_true("ordenar_load_ok", proj.load_and_inspect(osp_path, items, val) && val.is_valid);
+        all_ok &= expect_true("ordenar_free_track_2", val.suggested_track == 2 && val.suggested_layer == 2000000);
+
+        vaa::OpenShotOrdenarOptions ord_opts;
+        ord_opts.image_duration_sec = 10.0;
+        ord_opts.target_track = 2;
+        ord_opts.create_backup = true;
+
+        const auto sum1 = proj.arrange_and_save(items, ord_opts);
+        all_ok &= expect_true("ordenar_save_ok", sum1.ok);
+        all_ok &= expect_true("ordenar_single_layer", sum1.used_track == 2 && sum1.used_layer == 2000000);
+        all_ok &= expect_true("ordenar_counts",
+                              sum1.files_added == 3 && sum1.clips_added == 3 &&
+                              sum1.clips_moved == 0 && sum1.other_clips_untouched == 1);
+
+        vaa::JsonValue saved;
+        std::string err;
+        all_ok &= expect_true("ordenar_json_valid",
+                              vaa::JsonValue::parse(read_text_file(osp_path), saved, err));
+        const auto& clips = saved.find("clips")->as_array();
+        all_ok &= expect_true("ordenar_total_clips_4", clips.size() == 4);
+
+        for (const auto& c : clips) {
+            const std::string title = c.find("title") ? c.find("title")->as_string() : "";
+            const std::string cid = c.find("id") ? c.find("id")->as_string() : "";
+            if (cid == "C_VID") {
+                all_ok &= expect_near("ordenar_existing_vid_untouched", c.find("position")->as_double(), 3.5, 1e-6);
+                all_ok &= expect_true("ordenar_existing_vid_layer", c.find("layer")->as_int64() == 1000000);
+            } else if (title == "1.png") {
+                all_ok &= expect_near("ordenar_1png_pos", c.find("position")->as_double(), 0.0, 1e-6);
+                all_ok &= expect_near("ordenar_1png_end", c.find("end")->as_double(), 10.0, 1e-6);
+                all_ok &= expect_true("ordenar_1png_layer", c.find("layer")->as_int64() == 2000000);
+                all_ok &= expect_true("ordenar_1png_reader",
+                                      c.find("reader")->find("type")->as_string() == "QtImageReader");
+            } else if (title == "2.png") {
+                all_ok &= expect_near("ordenar_2png_pos", c.find("position")->as_double(), 10.0, 1e-6);
+                all_ok &= expect_true("ordenar_2png_layer", c.find("layer")->as_int64() == 2000000);
+            } else if (title == "10.png") {
+                all_ok &= expect_near("ordenar_10png_pos", c.find("position")->as_double(), 20.0, 1e-6);
+                all_ok &= expect_true("ordenar_10png_layer", c.find("layer")->as_int64() == 2000000);
+            }
+        }
+
+        vaa::OpenShotOrdenar proj2;
+        vaa::OpenShotOrdenarValidation val2;
+        all_ok &= expect_true("ordenar_reload_ok", proj2.load_and_inspect(osp_path, items, val2));
+        ord_opts.image_duration_sec = 5.0;
+        ord_opts.target_track = 4;
+        const auto sum2 = proj2.arrange_and_save(items, ord_opts);
+        all_ok &= expect_true("ordenar_idempotent_rerun",
+                              sum2.ok && sum2.used_track == 4 && sum2.used_layer == 4000000 &&
+                              sum2.files_added == 0 && sum2.clips_added == 0 && sum2.clips_moved == 3);
+        all_ok &= expect_near("ordenar_rerun_total_sec", sum2.total_timeline_sec, 15.0, 1e-6);
 
         fs::remove_all(tmp_dir, ec);
     }

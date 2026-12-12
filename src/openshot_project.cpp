@@ -25,6 +25,7 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <numeric>
 #include <random>
 #include <set>
 #include <sstream>
@@ -240,7 +241,8 @@ JsonValue build_openshot_clip_from_file(const JsonValue& file_obj,
                                         double position_sec,
                                         double start_sec,
                                         bool snap_to_fps,
-                                        std::set<std::string>& used_ids) {
+                                        std::set<std::string>& used_ids,
+                                        double explicit_end_sec = -1.0) {
     const double duration = file_obj.find("duration") ? file_obj.find("duration")->as_double(0.0) : 0.0;
     const std::string file_id = file_obj.find("id") ? file_obj.find("id")->as_string() : "";
     const std::string image = file_obj.find("image") ? file_obj.find("image")->as_string() : "";
@@ -266,7 +268,9 @@ JsonValue build_openshot_clip_from_file(const JsonValue& file_obj,
         clip.set("duration", JsonValue::make_number(duration, 6));
     }
     clip.set("effects", JsonValue::make_array());
-    if (const JsonValue* dur_val = file_obj.find("duration"); dur_val && dur_val->is_number()) {
+    if (explicit_end_sec > 0.0) {
+        clip.set("end", make_time_json(explicit_end_sec, snap_to_fps));
+    } else if (const JsonValue* dur_val = file_obj.find("duration"); dur_val && dur_val->is_number()) {
         clip.set("end", *dur_val);
     } else {
         clip.set("end", JsonValue::make_number(duration, 6));
@@ -755,17 +759,208 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
         }
     }
 
+    if (!save_to_disk(options.create_backup, summary.backup_path, summary.error_message)) {
+        return summary;
+    }
+
+    summary.ok = true;
+    return summary;
+}
+
+bool natural_alphanumeric_less(std::string_view a, std::string_view b) {
+    auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
+    auto to_low = [](char c) -> char {
+        return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+    };
+
+    std::size_t ia = 0;
+    std::size_t ib = 0;
+
+    while (ia < a.size() && ib < b.size()) {
+        if (is_digit(a[ia]) && is_digit(b[ib])) {
+            const std::size_t start_a = ia;
+            const std::size_t start_b = ib;
+            while (ia < a.size() && is_digit(a[ia])) ++ia;
+            while (ib < b.size() && is_digit(b[ib])) ++ib;
+
+            std::size_t nz_a = start_a;
+            while (nz_a < ia && a[nz_a] == '0') ++nz_a;
+            std::size_t nz_b = start_b;
+            while (nz_b < ib && b[nz_b] == '0') ++nz_b;
+
+            const std::size_t len_a = ia - nz_a;
+            const std::size_t len_b = ib - nz_b;
+            if (len_a != len_b) {
+                return len_a < len_b;
+            }
+            for (std::size_t k = 0; k < len_a; ++k) {
+                if (a[nz_a + k] != b[nz_b + k]) {
+                    return a[nz_a + k] < b[nz_b + k];
+                }
+            }
+            continue;
+        }
+
+        const char ca = to_low(a[ia]);
+        const char cb = to_low(b[ib]);
+        if (ca != cb) {
+            return ca < cb;
+        }
+        ++ia;
+        ++ib;
+    }
+
+    if (ia != a.size() || ib != b.size()) {
+        return ia == a.size();
+    }
+    return a < b;
+}
+
+namespace {
+
+std::string canonical_lower_path(const fs::path& p) {
     std::error_code ec;
-    if (options.create_backup) {
+    const fs::path canon = fs::weakly_canonical(p, ec);
+    return to_lower_ascii(normalize_slashes(path_to_utf8(ec ? p : canon)));
+}
+
+int match_ordenar_item_index(const fs::path& osp_dir,
+                             const std::string& osp_raw_path,
+                             const std::vector<OrdenarMediaItem>& items,
+                             const std::vector<std::string>& item_canonical_lowers) {
+    if (osp_raw_path.empty()) {
+        return -1;
+    }
+    const std::string norm_lower = to_lower_ascii(normalize_slashes(osp_raw_path));
+    fs::path raw_fs = utf8_to_path(osp_raw_path);
+    fs::path resolved = raw_fs.is_absolute() ? raw_fs : (osp_dir / raw_fs);
+    const std::string resolved_lower = canonical_lower_path(resolved);
+
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (!item_canonical_lowers[i].empty() && resolved_lower == item_canonical_lowers[i]) {
+            return static_cast<int>(i);
+        }
+    }
+
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const std::string expected_suffix = "ordenar/" + to_lower_ascii(items[i].filename);
+        if (norm_lower.size() >= expected_suffix.size() &&
+            norm_lower.compare(norm_lower.size() - expected_suffix.size(),
+                               expected_suffix.size(),
+                               expected_suffix) == 0) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+JsonValue build_openshot_file_from_ordenar_item(const OrdenarMediaItem& item,
+                                                const fs::path& osp_dir,
+                                                std::set<std::string>& used_ids) {
+    std::error_code ec;
+    const fs::path canon_file = fs::weakly_canonical(item.file_path, ec);
+    const fs::path target_file = ec ? item.file_path : canon_file;
+    ec.clear();
+    const fs::path canon_dir = fs::weakly_canonical(osp_dir, ec);
+    const fs::path base_dir = ec ? osp_dir : canon_dir;
+    ec.clear();
+    const fs::path rel = fs::relative(target_file, base_dir, ec);
+    const std::string osp_path_str =
+        (!ec && !rel.empty()) ? normalize_slashes(path_to_utf8(rel))
+                              : normalize_slashes(path_to_utf8(target_file));
+
+    const int w = std::max(1, item.width);
+    const int h = std::max(1, item.height);
+    const int g = std::max(1, std::gcd(w, h));
+    const int fps_num = item.fps_num > 0 ? item.fps_num : (item.is_image ? 30 : 30);
+    const int fps_den = item.fps_den > 0 ? item.fps_den : 1;
+
+    JsonValue audio_tb = JsonValue::make_object();
+    audio_tb.set("den", JsonValue::make_int(item.has_audio && item.sample_rate > 0 ? item.sample_rate : 1));
+    audio_tb.set("num", JsonValue::make_int(1));
+
+    JsonValue display_ratio = JsonValue::make_object();
+    display_ratio.set("den", JsonValue::make_int(h / g));
+    display_ratio.set("num", JsonValue::make_int(w / g));
+
+    JsonValue fps = JsonValue::make_object();
+    fps.set("den", JsonValue::make_int(fps_den));
+    fps.set("num", JsonValue::make_int(fps_num));
+
+    JsonValue pixel_ratio = JsonValue::make_object();
+    pixel_ratio.set("den", JsonValue::make_int(1));
+    pixel_ratio.set("num", JsonValue::make_int(1));
+
+    JsonValue video_tb = JsonValue::make_object();
+    video_tb.set("den", JsonValue::make_int(fps_num));
+    video_tb.set("num", JsonValue::make_int(fps_den));
+
+    const std::string file_id = generate_openshot_id(used_ids);
+
+    JsonValue f = JsonValue::make_object();
+    f.set("acodec", JsonValue::make_string(item.acodec));
+    f.set("audio_bit_rate", JsonValue::make_int(item.audio_bit_rate));
+    f.set("audio_stream_index", JsonValue::make_int(item.has_audio ? 1 : -1));
+    f.set("audio_timebase", std::move(audio_tb));
+    f.set("channel_layout", JsonValue::make_int(item.has_audio ? (item.channels == 1 ? 4 : 3) : 4));
+    f.set("channels", JsonValue::make_int(item.has_audio ? item.channels : 0));
+    f.set("display_ratio", std::move(display_ratio));
+    if (item.is_image) {
+        f.set("duration", JsonValue::make_raw_number("3600.0", 3600.0));
+    } else {
+        f.set("duration", JsonValue::make_number(item.duration_seconds, 6));
+    }
+    f.set("file_size", JsonValue::make_string(std::to_string(item.file_size)));
+    f.set("fps", std::move(fps));
+    f.set("has_audio", JsonValue::make_bool(item.has_audio));
+    f.set("has_single_image", JsonValue::make_bool(item.is_image));
+    f.set("has_video", JsonValue::make_bool(item.has_video));
+    f.set("height", JsonValue::make_int(item.has_video ? h : 0));
+    f.set("interlaced_frame", JsonValue::make_bool(false));
+    f.set("metadata", JsonValue::make_object());
+    f.set("path", JsonValue::make_string(osp_path_str));
+    f.set("pixel_format", JsonValue::make_int(item.use_qt_image_reader ? -1 : 0));
+    f.set("pixel_ratio", std::move(pixel_ratio));
+    f.set("sample_rate", JsonValue::make_int(item.has_audio ? item.sample_rate : 0));
+    f.set("top_field_first", JsonValue::make_bool(true));
+    f.set("type", JsonValue::make_string(item.use_qt_image_reader ? "QtImageReader" : "FFmpegReader"));
+    f.set("vcodec", JsonValue::make_string(item.vcodec));
+    f.set("video_bit_rate", JsonValue::make_int(item.video_bit_rate));
+    if (item.is_image && item.use_qt_image_reader) {
+        f.set("video_length", JsonValue::make_string("108000"));
+        f.set("video_stream_index", JsonValue::make_int(-1));
+    } else if (item.is_image) {
+        f.set("video_length", JsonValue::make_string("1"));
+        f.set("video_stream_index", JsonValue::make_int(0));
+    } else {
+        const std::int64_t est_frames = std::max<std::int64_t>(
+            1, static_cast<std::int64_t>(std::llround(item.duration_seconds * fps_num / fps_den)));
+        f.set("video_length", JsonValue::make_string(std::to_string(est_frames)));
+        f.set("video_stream_index", JsonValue::make_int(item.has_video ? 0 : -1));
+    }
+    f.set("video_timebase", std::move(video_tb));
+    f.set("width", JsonValue::make_int(item.has_video ? w : 0));
+    f.set("media_type", JsonValue::make_string(item.media_type));
+    f.set("id", JsonValue::make_string(file_id));
+    return f;
+}
+
+}
+
+bool OpenShotProject::save_to_disk(bool create_backup,
+                                   fs::path& out_backup_path,
+                                   std::string& out_error) const {
+    std::error_code ec;
+    if (create_backup) {
         fs::path bak_path = osp_path_;
         bak_path += ".bak";
         fs::copy_file(osp_path_, bak_path, fs::copy_options::overwrite_existing, ec);
         if (ec) {
-            summary.error_message =
+            out_error =
                 "No se pudo crear el respaldo previo (" + path_to_utf8(bak_path) + "): " + ec.message();
-            return summary;
+            return false;
         }
-        summary.backup_path = bak_path;
+        out_backup_path = bak_path;
     }
 
     fs::path tmp_path = osp_path_;
@@ -773,16 +968,16 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
     {
         std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
         if (!out.is_open()) {
-            summary.error_message =
+            out_error =
                 "No se pudo crear archivo temporal para guardar: " + path_to_utf8(tmp_path);
-            return summary;
+            return false;
         }
         const std::string serialized = root_.dump(1);
         out.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
         out.flush();
         if (!out.good()) {
-            summary.error_message = "Error escribiendo el archivo .osp modificado.";
-            return summary;
+            out_error = "Error escribiendo el archivo .osp modificado.";
+            return false;
         }
     }
 
@@ -793,10 +988,359 @@ OpenShotSyncSummary OpenShotProject::apply_sync_and_save(const SyncReport& repor
         std::error_code rm_ec;
         fs::remove(tmp_path, rm_ec);
         if (ec) {
-            summary.error_message =
+            out_error =
                 "No se pudo reemplazar el archivo .osp original: " + ec.message();
-            return summary;
+            return false;
         }
+    }
+    return true;
+}
+
+bool OpenShotProject::load_for_ordenar(const fs::path& osp_path,
+                                       const std::vector<OrdenarMediaItem>& items,
+                                       OpenShotOrdenarValidation& out) {
+    out = OpenShotOrdenarValidation{};
+    out.osp_path = osp_path;
+    loaded_ = false;
+    validated_ = false;
+    ordenar_ready_ = false;
+
+    std::ifstream in(osp_path, std::ios::binary);
+    if (!in.is_open()) {
+        out.error_message = "No se pudo abrir el archivo .osp: " + path_to_utf8(osp_path);
+        return false;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string content = ss.str();
+
+    std::string parse_err;
+    if (!JsonValue::parse(content, root_, parse_err)) {
+        out.error_message = "El archivo .osp no contiene JSON valido: " + parse_err;
+        return false;
+    }
+    out.file_loaded = true;
+
+    if (!root_.is_object()) {
+        out.error_message = "Estructura raiz del .osp invalida (se esperaba un objeto JSON).";
+        return false;
+    }
+
+    const JsonValue* files_val = root_.find("files");
+    const JsonValue* clips_val = root_.find("clips");
+    const JsonValue* fps_val = root_.find("fps");
+
+    if (!files_val || !files_val->is_array()) {
+        out.error_message = "El proyecto .osp no contiene la seccion 'files'.";
+        return false;
+    }
+    if (!clips_val || !clips_val->is_array()) {
+        out.error_message = "El proyecto .osp no contiene la seccion 'clips'.";
+        return false;
+    }
+    if (!fps_val || !fps_val->is_object() ||
+        !fps_val->find("num") || !fps_val->find("den") ||
+        fps_val->find("den")->as_double(0.0) <= 0.0) {
+        out.error_message = "El proyecto .osp no contiene configuracion valida de 'fps'.";
+        return false;
+    }
+
+    out.fps_num = static_cast<int>(fps_val->find("num")->as_int64(30));
+    out.fps_den = static_cast<int>(fps_val->find("den")->as_int64(1));
+    out.project_fps = static_cast<double>(out.fps_num) / static_cast<double>(out.fps_den);
+    project_fps_ = out.project_fps;
+
+    out.total_files_in_osp = static_cast<int>(files_val->as_array().size());
+    out.total_clips_in_osp = static_cast<int>(clips_val->as_array().size());
+
+    std::vector<std::string> canon_lowers;
+    canon_lowers.reserve(items.size());
+    for (const auto& item : items) {
+        canon_lowers.push_back(canonical_lower_path(item.file_path));
+    }
+
+    const fs::path osp_dir = osp_path.parent_path();
+    std::map<std::string, std::string> file_path_by_id;
+    std::set<int> matched_file_indices;
+
+    for (const auto& f : files_val->as_array()) {
+        if (!f.is_object()) continue;
+        const std::string fid = f.find("id") ? f.find("id")->as_string() : "";
+        const std::string raw_path = f.find("path") ? f.find("path")->as_string() : "";
+        if (!fid.empty()) {
+            file_path_by_id[fid] = raw_path;
+        }
+        const int idx = match_ordenar_item_index(osp_dir, raw_path, items, canon_lowers);
+        if (idx >= 0) {
+            matched_file_indices.insert(idx);
+        }
+    }
+
+    std::set<std::int64_t> existing_layers;
+    std::int64_t max_layer = 0;
+    if (const JsonValue* layers_val = root_.find("layers"); layers_val && layers_val->is_array()) {
+        for (const auto& l : layers_val->as_array()) {
+            if (!l.is_object()) continue;
+            if (const JsonValue* nv = l.find("number"); nv && nv->is_number()) {
+                const std::int64_t num = nv->as_int64(0);
+                existing_layers.insert(num);
+                max_layer = std::max(max_layer, num);
+            }
+        }
+    }
+    out.existing_layers.assign(existing_layers.begin(), existing_layers.end());
+
+    std::set<std::int64_t> layers_occupied_by_other_clips;
+    std::set<int> matched_clip_indices;
+    for (const auto& c : clips_val->as_array()) {
+        if (!c.is_object()) continue;
+        std::string raw_path;
+        if (const JsonValue* r = c.find("reader"); r && r->is_object() && r->find("path")) {
+            raw_path = r->find("path")->as_string();
+        }
+        if (raw_path.empty() && c.find("file_id")) {
+            auto it = file_path_by_id.find(c.find("file_id")->as_string());
+            if (it != file_path_by_id.end()) {
+                raw_path = it->second;
+            }
+        }
+        const int idx = match_ordenar_item_index(osp_dir, raw_path, items, canon_lowers);
+        if (idx >= 0) {
+            matched_clip_indices.insert(idx);
+        } else {
+            ++out.other_clips_protected;
+            if (const JsonValue* lv = c.find("layer"); lv && lv->is_number()) {
+                layers_occupied_by_other_clips.insert(lv->as_int64(0));
+            }
+        }
+    }
+
+    out.existing_ordenar_files = static_cast<int>(matched_file_indices.size());
+    out.existing_ordenar_clips = static_cast<int>(matched_clip_indices.size());
+    out.new_files_to_import = static_cast<int>(items.size()) - out.existing_ordenar_files;
+
+    bool found_free = false;
+    for (auto it = existing_layers.rbegin(); it != existing_layers.rend(); ++it) {
+        if (layers_occupied_by_other_clips.count(*it) == 0) {
+            out.suggested_layer = *it;
+            out.suggested_layer_is_new = false;
+            found_free = true;
+            break;
+        }
+    }
+    if (!found_free) {
+        out.suggested_layer = (max_layer > 0 ? max_layer : 0) + 1000000;
+        out.suggested_layer_is_new = true;
+    }
+
+    osp_path_ = osp_path;
+    loaded_ = true;
+    ordenar_ready_ = true;
+    out.is_valid = true;
+    return true;
+}
+
+OpenShotOrdenarSummary OpenShotProject::arrange_ordenar_and_save(
+    const std::vector<OrdenarMediaItem>& items,
+    const OpenShotOrdenarOptions& options) {
+    OpenShotOrdenarSummary summary;
+    summary.osp_path = osp_path_;
+
+    if (!loaded_ || !ordenar_ready_) {
+        summary.error_message = "El proyecto .osp no ha sido cargado para ordenar.";
+        return summary;
+    }
+
+    JsonValue* files_val = root_.find("files");
+    JsonValue* clips_val = root_.find("clips");
+    if (!files_val || !files_val->is_array() || !clips_val || !clips_val->is_array()) {
+        summary.error_message = "Estructura interna del .osp invalida.";
+        return summary;
+    }
+
+    std::vector<OrdenarMediaItem> sorted_items = items;
+    std::sort(sorted_items.begin(), sorted_items.end(),
+              [](const OrdenarMediaItem& a, const OrdenarMediaItem& b) {
+                  return natural_alphanumeric_less(a.filename, b.filename);
+              });
+
+    std::vector<std::string> canon_lowers;
+    canon_lowers.reserve(sorted_items.size());
+    for (const auto& item : sorted_items) {
+        canon_lowers.push_back(canonical_lower_path(item.file_path));
+    }
+
+    const fs::path osp_dir = osp_path_.parent_path();
+
+    std::set<std::string> used_ids;
+    std::map<std::string, std::string> file_path_by_id;
+    std::map<int, std::size_t> file_index_for_item;
+
+    auto& files_arr = files_val->as_array();
+    for (std::size_t fi = 0; fi < files_arr.size(); ++fi) {
+        const auto& f = files_arr[fi];
+        if (!f.is_object()) continue;
+        const std::string fid = f.find("id") ? f.find("id")->as_string() : "";
+        const std::string raw_path = f.find("path") ? f.find("path")->as_string() : "";
+        if (!fid.empty()) {
+            used_ids.insert(fid);
+            file_path_by_id[fid] = raw_path;
+        }
+        const int idx = match_ordenar_item_index(osp_dir, raw_path, sorted_items, canon_lowers);
+        if (idx >= 0 && file_index_for_item.count(idx) == 0) {
+            file_index_for_item[idx] = fi;
+        }
+    }
+
+    JsonValue* layers_val = root_.find("layers");
+    if (!layers_val || !layers_val->is_array()) {
+        root_.set("layers", JsonValue::make_array());
+        layers_val = root_.find("layers");
+    }
+
+    std::set<std::int64_t> existing_layers;
+    std::int64_t max_layer = 0;
+    for (const auto& l : layers_val->as_array()) {
+        if (!l.is_object()) continue;
+        if (const JsonValue* idv = l.find("id"); idv && idv->is_string()) {
+            used_ids.insert(idv->as_string());
+        }
+        if (const JsonValue* nv = l.find("number"); nv && nv->is_number()) {
+            const std::int64_t num = nv->as_int64(0);
+            existing_layers.insert(num);
+            max_layer = std::max(max_layer, num);
+        }
+    }
+
+    auto& clips_arr = clips_val->as_array();
+    std::set<std::int64_t> layers_occupied_by_other;
+    std::map<int, std::size_t> existing_clip_index_for_item;
+
+    for (std::size_t ci = 0; ci < clips_arr.size(); ++ci) {
+        const auto& c = clips_arr[ci];
+        if (!c.is_object()) continue;
+        if (const JsonValue* cid = c.find("id"); cid && cid->is_string()) {
+            used_ids.insert(cid->as_string());
+        }
+        std::string raw_path;
+        if (const JsonValue* r = c.find("reader"); r && r->is_object() && r->find("path")) {
+            raw_path = r->find("path")->as_string();
+        }
+        if (raw_path.empty() && c.find("file_id")) {
+            auto it = file_path_by_id.find(c.find("file_id")->as_string());
+            if (it != file_path_by_id.end()) {
+                raw_path = it->second;
+            }
+        }
+        const int idx = match_ordenar_item_index(osp_dir, raw_path, sorted_items, canon_lowers);
+        if (idx >= 0 && existing_clip_index_for_item.count(idx) == 0) {
+            existing_clip_index_for_item[idx] = ci;
+        } else {
+            ++summary.other_clips_untouched;
+            if (const JsonValue* lv = c.find("layer"); lv && lv->is_number()) {
+                layers_occupied_by_other.insert(lv->as_int64(0));
+            }
+        }
+    }
+
+    std::int64_t chosen_layer = options.target_layer;
+    if (chosen_layer <= 0) {
+        bool found_free = false;
+        for (auto it = existing_layers.rbegin(); it != existing_layers.rend(); ++it) {
+            if (layers_occupied_by_other.count(*it) == 0) {
+                chosen_layer = *it;
+                found_free = true;
+                break;
+            }
+        }
+        if (!found_free) {
+            chosen_layer = (max_layer > 0 ? max_layer : 0) + 1000000;
+        }
+    }
+
+    if (existing_layers.count(chosen_layer) == 0) {
+        JsonValue layer = JsonValue::make_object();
+        layer.set("id", JsonValue::make_string(generate_openshot_id(used_ids)));
+        layer.set("label", JsonValue::make_string(""));
+        layer.set("number", JsonValue::make_int(chosen_layer));
+        layer.set("y", JsonValue::make_int(0));
+        layer.set("lock", JsonValue::make_bool(false));
+        layers_val->as_array().push_back(std::move(layer));
+        summary.layer_created = true;
+    }
+    summary.used_layer = chosen_layer;
+
+    const double image_dur = (options.image_duration_sec > 0.0) ? options.image_duration_sec : 10.0;
+    double cursor_sec = 0.0;
+
+    for (std::size_t i = 0; i < sorted_items.size(); ++i) {
+        const auto& item = sorted_items[i];
+        const int item_idx = static_cast<int>(i);
+
+        std::size_t fi = 0;
+        if (auto fit = file_index_for_item.find(item_idx); fit != file_index_for_item.end()) {
+            fi = fit->second;
+        } else {
+            JsonValue new_file = build_openshot_file_from_ordenar_item(item, osp_dir, used_ids);
+            files_arr.push_back(std::move(new_file));
+            fi = files_arr.size() - 1;
+            file_index_for_item[item_idx] = fi;
+            ++summary.files_added;
+        }
+
+        const JsonValue& file_obj = files_arr[fi];
+        const double file_dur =
+            file_obj.find("duration") ? file_obj.find("duration")->as_double(item.duration_seconds)
+                                      : item.duration_seconds;
+        const double clip_end = item.is_image ? image_dur : std::max(0.001, file_dur);
+        const double pos_sec = quantize_time_sec(cursor_sec, project_fps_, options.snap_to_fps);
+        const double q_end = quantize_time_sec(clip_end, project_fps_, options.snap_to_fps);
+
+        OpenShotOrdenarItemChange ch;
+        ch.filename = item.filename;
+        ch.media_type = item.media_type;
+        ch.layer = chosen_layer;
+        ch.position_sec = pos_sec;
+        ch.start_sec = 0.0;
+        ch.end_sec = q_end;
+
+        if (auto cit = existing_clip_index_for_item.find(item_idx);
+            cit != existing_clip_index_for_item.end()) {
+            JsonValue& existing_clip = clips_arr[cit->second];
+            existing_clip.set("layer", JsonValue::make_int(chosen_layer));
+            existing_clip.set("position", make_time_json(pos_sec, options.snap_to_fps));
+            existing_clip.set("start", JsonValue::make_int(0));
+            if (item.is_image) {
+                existing_clip.set("end", make_time_json(q_end, options.snap_to_fps));
+            }
+            ch.action = "MOVED";
+            ch.clip_id = existing_clip.find("id") ? existing_clip.find("id")->as_string() : "";
+            ++summary.clips_moved;
+        } else {
+            JsonValue new_clip = build_openshot_clip_from_file(
+                file_obj, item.filename, chosen_layer, pos_sec, 0.0, options.snap_to_fps, used_ids,
+                item.is_image ? q_end : -1.0);
+            ch.action = "ADDED";
+            ch.clip_id = new_clip.find("id") ? new_clip.find("id")->as_string() : "";
+            clips_arr.push_back(std::move(new_clip));
+            ++summary.clips_added;
+        }
+
+        summary.changes.push_back(std::move(ch));
+        cursor_sec = pos_sec + q_end;
+    }
+
+    summary.total_timeline_sec = cursor_sec;
+
+    if (JsonValue* proj_dur = root_.find("duration"); proj_dur && proj_dur->is_number()) {
+        if (cursor_sec > proj_dur->as_double(0.0)) {
+            root_.set("duration", JsonValue::make_int(static_cast<std::int64_t>(
+                                      std::ceil(cursor_sec + 10.0))));
+        }
+    }
+
+    if (!save_to_disk(options.create_backup, summary.backup_path, summary.error_message)) {
+        return summary;
     }
 
     summary.ok = true;

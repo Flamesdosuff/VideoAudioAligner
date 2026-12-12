@@ -46,15 +46,29 @@ add_library(avaoc_core STATIC
     src/report_writer.cpp
     src/json_value.hpp
     src/json_value.cpp
-    src/openshot_project.hpp
-    src/openshot_project.cpp
+    src/openshot_common.hpp
+    src/openshot_common.cpp
+    src/openshot_sync.hpp
+    src/openshot_sync.cpp
+    src/openshot_ordenar.hpp
+    src/openshot_ordenar.cpp
 )
 target_include_directories(avaoc_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 add_executable(AVAOC
     src/main.cpp
+    src/cli_options.hpp
+    src/cli_options.cpp
+    src/console_ui.hpp
+    src/console_ui.cpp
+    src/mode_align.hpp
+    src/mode_align.cpp
+    src/mode_ordenar.hpp
+    src/mode_ordenar.cpp
     src/ffmpeg_audio_analyzer.hpp
     src/ffmpeg_audio_analyzer.cpp
+    src/media_probe.hpp
+    src/media_probe.cpp
 )
 target_link_libraries(AVAOC PRIVATE avaoc_core FFmpeg::FFmpeg)
 

@@ -23,20 +23,28 @@ AVAOC/
 ├── scripts/
 │   └── setup_ffmpeg_windows.ps1     # Script de 1 paso para descargar el SDK de FFmpeg x64 en Windows
 ├── src/
-│   ├── main.cpp                     # CLI, validación de carpetas, menú OpenShot y exportación
+│   ├── main.cpp                     # Punto de entrada minimalista: menú inicial y despacho de modo
+│   ├── cli_options.hpp/cpp          # Parseo de argumentos CLI, ayuda y resolución de carpetas
+│   ├── console_ui.hpp/cpp           # Menús de consola, prompts numéricos y selector de .osp
+│   ├── mode_align.hpp/cpp           # Flujo completo del modo Alinear (inputsvideos/ -> reportes + .osp)
+│   ├── mode_ordenar.hpp/cpp         # Flujo directo del modo Ordenar (ordenar/ -> segundos + layer + .osp)
 │   ├── types.hpp                    # Estructuras de configuración, análisis y reporte
 │   ├── time_format.hpp              # Conversión dBFS <-> lineal y formato MM:SS.mmm
 │   ├── audio_onset_detector.hpp/cpp # Detector streaming (filtro DC + RMS + confirmación + backtrack exacto)
 │   ├── ffmpeg_audio_analyzer.hpp/cpp# Decodificador RAII con libavformat/libavcodec/libswresample
+│   ├── media_probe.hpp/cpp          # Lector de dimensiones, FPS y duración con FFmpeg para Ordenar
 │   ├── sync_calculator.hpp/cpp      # Cálculo de offset de timeline, recorte inicial y frames
 │   ├── report_writer.hpp/cpp        # Exportador a sync_report.json y sync_report.csv
 │   ├── json_value.hpp/cpp           # Parser/escritor JSON ordenado sin pérdida para archivos .osp
-│   └── openshot_project.hpp/cpp     # Escaneo, validación y sincronización segura de proyectos OpenShot (.osp)
+│   ├── openshot_common.hpp/cpp      # Utilidades OpenShot: orden alfanumérico, layers (1,2,3...), clips y guardado
+│   ├── openshot_sync.hpp/cpp        # Validación y sincronización por offset de audio en .osp
+│   └── openshot_ordenar.hpp/cpp     # Secuenciador alfanumérico en un solo layer en .osp
 ├── tests/
 │   └── unit_tests.cpp               # Pruebas unitarias (CTest) del detector, offsets y OpenShot (.osp)
 ├── inputsvideos/
 │   ├── primary/                     # Coloca aquí el video de referencia principal
 │   └── secondary/                   # Coloca aquí uno o más videos secundarios
+├── ordenar/                         # Coloca aquí imágenes/videos para ordenar alfanuméricamente en OpenShot
 └── FilesOutput/                     # Salida por defecto: sync_report.json y sync_report.csv
 ```
 
@@ -152,6 +160,10 @@ cmake --build --preset linux-release
 | `--no-backtrack` | *(activo)* | Usa el instante de la ventana RMS sin retroceder al sample exacto. |
 | `--full-scan` | *(desactivado)* | Escanea el archivo completo en lugar de detenerse tras confirmar el inicio. |
 | `--verbose` | *(desactivado)* | Muestra advertencias internas de FFmpeg. |
+| `--mode <align\|ordenar>` | *(menú)* | Elige el modo directamente sin mostrar el menú inicial (`align` u `ordenar`). |
+| `--ordenar-dir <ruta>` | `ordenar` | Carpeta con archivos a colocar en orden alfanumérico (modo `ordenar`). |
+| `--image-duration <seg>` | `10.0` | Duración en segundos por imagen en el timeline (modo `ordenar`). |
+| `--layer <numero>` | *(libre)* | Número simple de layer en OpenShot (ej. `1`, `2`, `3`, `4`, `5`) para modo `ordenar`. |
 | `--openshot-dir <ruta>` | `C:\Users\YEYIAN\OpenshotP` | Carpeta donde busca proyectos OpenShot (`.osp`). |
 | `--osp-file <ruta>` | *(interactivo)* | Sincroniza directamente un `.osp` específico sin mostrar el menú interactivo. |
 | `--no-openshot` | *(activo)* | Omite la integración con OpenShot y solo genera consola + JSON/CSV. |
@@ -171,6 +183,17 @@ Después de calcular los offsets y exportar `sync_report.json` y `sync_report.cs
    - **Videos importados en `files` pero aún no arrastrados al timeline:** los agrega automáticamente en pistas libres (creando pistas nuevas si hacen falta) ya ubicados en su posición exacta sincronizada.
    - Si deseas ajustar al grid exacto de cuadros por segundo del proyecto OpenShot, pasa `--snap-to-fps`.
 5. **Respaldo automático:** antes de escribir cambios, guarda una copia de seguridad `<nombre>.osp.bak` junto al archivo original.
+
+### Modo `Ordenar` (`ordenar/` → un solo layer en OpenShot)
+
+Al iniciar `AVAOC.exe`, aparece el menú inicial con dos opciones: **`[1] Alinear audio y video`** y **`[2] Ordenar`**.
+
+Al elegir **`[2] Ordenar`** (o ejecutar con `--mode ordenar`):
+
+1. Lee todos los archivos compatibles de la carpeta `ordenar/` (imágenes `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, `.tif` y videos/audios).
+2. Los ordena con **orden alfanumérico natural** (`1.png`, `2.png`, `3.png`, …, `9.png`, `10.png`, `11.png` — nunca pone `10.png` antes que `2.png`).
+3. Te permite elegir el proyecto `.osp` en `C:\Users\YEYIAN\OpenshotP`, indicar **cuántos segundos dura cada archivo** (por defecto `10 s`) y **en qué número de layer colocarlo** (`1`, `2`, `3`, `4`, `5`… — convertido automáticamente al formato interno de OpenShot).
+4. Importa automáticamente los archivos que aún no estén en `files` (usando `QtImageReader` para PNG/JPG y `FFmpegReader` para WEBP/videos, leyendo sus dimensiones con FFmpeg) y los coloca directamente **secuencialmente uno tras otro en ese mismo layer**, sin tocar el resto de clips del proyecto y generando su respaldo `.osp.bak`.
 
 #### Guía rápida para ajustar el `Threshold`
 
@@ -220,20 +243,28 @@ AVAOC/
 ├── scripts/
 │   └── setup_ffmpeg_windows.ps1     # 1-step script to download the FFmpeg x64 shared dev SDK on Windows
 ├── src/
-│   ├── main.cpp                     # CLI, folder validation, OpenShot menu, and report export
+│   ├── main.cpp                     # Minimal entry point: startup menu and mode dispatch
+│   ├── cli_options.hpp/cpp          # CLI argument parsing, help text, and default path resolution
+│   ├── console_ui.hpp/cpp           # Console menus, numeric prompts, and .osp project picker
+│   ├── mode_align.hpp/cpp           # Full Align mode workflow (inputsvideos/ -> reports + .osp)
+│   ├── mode_ordenar.hpp/cpp         # Direct Ordenar mode workflow (ordenar/ -> seconds + layer + .osp)
 │   ├── types.hpp                    # Configuration, analysis, and report data structures
 │   ├── time_format.hpp              # dBFS <-> linear conversions and MM:SS.mmm formatting
 │   ├── audio_onset_detector.hpp/cpp # Streaming detector (DC filter + RMS + confirmation + sample backtracking)
 │   ├── ffmpeg_audio_analyzer.hpp/cpp# RAII decoder using libavformat/libavcodec/libswresample
+│   ├── media_probe.hpp/cpp          # FFmpeg metadata prober (resolution, FPS, duration) for Ordenar
 │   ├── sync_calculator.hpp/cpp      # Timeline offset, head-trim, and frame-count calculations
 │   ├── report_writer.hpp/cpp        # Exporters for sync_report.json and sync_report.csv
 │   ├── json_value.hpp/cpp           # Lossless ordered JSON parser/serializer for .osp files
-│   └── openshot_project.hpp/cpp     # OpenShot (.osp) discovery, validation, and safe timeline sync
+│   ├── openshot_common.hpp/cpp      # Shared OpenShot helpers (natural sort, layer 1..N, clip/file builders, save)
+│   ├── openshot_sync.hpp/cpp        # OpenShot (.osp) validation and audio-offset timeline sync
+│   └── openshot_ordenar.hpp/cpp     # OpenShot (.osp) alphanumeric single-layer sequencer
 ├── tests/
 │   └── unit_tests.cpp               # Unit tests (CTest) for onset detection, offsets, and OpenShot (.osp)
 ├── inputsvideos/
 │   ├── primary/                     # Place your main reference video here
 │   └── secondary/                   # Place one or more secondary takes here
+├── ordenar/                         # Place images/videos here to arrange alphanumerically on one OpenShot layer
 └── FilesOutput/                     # Default output folder: sync_report.json and sync_report.csv
 ```
 
@@ -349,6 +380,10 @@ cmake --build --preset linux-release
 | `--no-backtrack` | *(enabled)* | Uses the RMS window trigger without sample-level attack backtracking. |
 | `--full-scan` | *(disabled)* | Decodes the entire file instead of stopping early after onset confirmation. |
 | `--verbose` | *(disabled)* | Prints internal FFmpeg warnings. |
+| `--mode <align\|ordenar>` | *(menu)* | Runs the selected mode directly without the startup menu (`align` or `ordenar`). |
+| `--ordenar-dir <path>` | `ordenar` | Input folder with files to place in natural alphanumeric order (`ordenar` mode). |
+| `--image-duration <sec>` | `10.0` | Duration in seconds per image clip on the timeline (`ordenar` mode). |
+| `--layer <number>` | *(auto free)* | Simple OpenShot layer number (e.g., `1`, `2`, `3`, `4`, `5`) for `ordenar` mode. |
 | `--openshot-dir <path>` | `C:\Users\YEYIAN\OpenshotP` | Directory scanned for OpenShot (`.osp`) projects. |
 | `--osp-file <path>` | *(interactive)* | Directly synchronizes a specific `.osp` file without the interactive menu. |
 | `--no-openshot` | *(enabled)* | Skips the OpenShot `.osp` step and only prints/exports the sync reports. |
@@ -368,6 +403,17 @@ After computing offsets and exporting `sync_report.json` and `sync_report.csv`, 
    - **Imported videos in `files` not yet placed on the timeline:** automatically adds them onto free tracks (creating extra layers if needed) at their exact synchronized positions.
    - Pass `--snap-to-fps` if you prefer snapping positions directly to the project's FPS frame grid.
 5. **Automatic Backup:** creates a `<project>.osp.bak` backup alongside the original file before saving.
+
+### `Ordenar` Mode (`ordenar/` → Single OpenShot Layer)
+
+Launching `AVAOC.exe` displays a startup menu with **`[1] Alinear audio y video`** and **`[2] Ordenar`**.
+
+Selecting **`[2] Ordenar`** (or running with `--mode ordenar`):
+
+1. Scans all supported files inside `ordenar/` (images `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, `.tif` as well as videos/audio).
+2. Sorts them using **natural alphanumeric order** (`1.png`, `2.png`, `3.png`, …, `9.png`, `10.png`, `11.png` — never placing `10.png` before `2.png`).
+3. Lets you pick the target `.osp` project from `C:\Users\YEYIAN\OpenshotP`, specify **how many seconds each item lasts** (default `10 s`), and enter the **simple layer number** (`1`, `2`, `3`, `4`, `5`… — automatically mapped to OpenShot's internal layer ID).
+4. Automatically imports any missing files into OpenShot's `files` array (`QtImageReader` for PNG/JPG, `FFmpegReader` for WEBP/videos, probing exact dimensions via FFmpeg) and places all clips immediately **back-to-back on that single layer**, leaving all other clips untouched and creating a `.osp.bak` backup.
 
 #### Quick Threshold Tuning Guide
 

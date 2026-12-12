@@ -35,6 +35,8 @@ inputsvideos/primary/*
 !inputsvideos/primary/.gitkeep
 inputsvideos/secondary/*
 !inputsvideos/secondary/.gitkeep
+ordenar/*
+!ordenar/.gitkeep
 
 # OS / IDE files
 .DS_Store

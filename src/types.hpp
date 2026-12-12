@@ -88,4 +88,28 @@ struct SyncReport {
     std::vector<SyncEntry> secondaries;
 };
 
+struct OrdenarMediaItem {
+    std::filesystem::path file_path;
+    std::string filename;
+    std::string media_type = "image";
+    bool is_image = true;
+    bool use_qt_image_reader = true;
+
+    int width = 1920;
+    int height = 1080;
+    std::uint64_t file_size = 0;
+    double duration_seconds = 3600.0;
+    int fps_num = 30;
+    int fps_den = 1;
+
+    bool has_video = true;
+    bool has_audio = false;
+    std::string vcodec;
+    std::string acodec;
+    int sample_rate = 0;
+    int channels = 0;
+    std::int64_t video_bit_rate = 0;
+    std::int64_t audio_bit_rate = 0;
+};
+
 }
